@@ -1,1 +1,416 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Diretor de Vídeo IA</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bg: '#0c0c0e',
+            card: '#151519',
+            border: '#27272f',
+            accent: '#ea580c'
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-bg text-zinc-100 min-h-screen pb-14">
+  <div class="max-w-xl mx-auto px-4 pt-6">
+    <!-- Cabeçalho -->
+    <header class="flex items-center justify-between mb-5">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">Diretor de Vídeo IA</h1>
+        <p class="text-xs text-zinc-400">Qualquer nicho • Fila sincronizada para o PC</p>
+      </div>
+      <span id="dbBadge" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-zinc-900 border border-border text-zinc-300">
+        <span id="dbDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="dbText">Modo Local</span>
+      </span>
+    </header>
+
+    <!-- Estilo / Nicho Universal -->
+    <div class="bg-card border border-border rounded-2xl p-4 mb-4 space-y-2">
+      <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+        Estilo visual / Nicho (Universal)
+      </label>
+      <div class="grid grid-cols-2 gap-2">
+        <select id="nichePreset" onchange="applyNichePreset()" class="bg-bg border border-border rounded-xl px-3 py-2 text-xs">
+          <option value="infantil_3d">Historinha Infantil (3D / Pixar)</option>
+          <option value="infantil_2d">Historinha Infantil (Ilustração 2D)</option>
+          <option value="dark_story">Canal Dark (Narrativa / Suspense)</option>
+          <option value="viral_ugc">Curiosidade / Viral / Demonstração</option>
+          <option value="custom">Personalizado</option>
+        </select>
+        <input id="styleAnchor" type="text" value="Animação 3D expressiva, iluminação suave, cores vibrantes, consistência de personagens" placeholder="Estilo visual fixo..." class="bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+      </div>
+    </div>
+
+    <!-- 2 Abas Principais -->
+    <div class="grid grid-cols-2 gap-2 bg-card p-1.5 rounded-2xl border border-border mb-5">
+      <button id="tabVideo" type="button" onclick="switchTab('video')" class="py-2.5 px-3 rounded-xl text-xs font-semibold bg-white text-zinc-950 transition">
+        A partir de um vídeo
+      </button>
+      <button id="tabIdea" type="button" onclick="switchTab('idea')" class="py-2.5 px-3 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white transition">
+        Ideia / Link YouTube
+      </button>
+    </div>
+
+    <!-- ABA 1: A PARTIR DE UM VÍDEO -->
+    <section id="panelVideo" class="space-y-4">
+      <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
+        <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          1. Vídeo de referência
+        </label>
+        <input id="refVideoInput" type="file" accept="video/*" class="block w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-orange-600 file:text-white hover:file:bg-orange-500" />
+        <p id="videoInfo" class="text-xs text-zinc-400">Nenhum vídeo selecionado.</p>
+
+        <div id="framesPreview" class="grid grid-cols-4 gap-2 pt-1"></div>
+
+        <button type="button" onclick="analyzeVideoFrames()" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-border transition">
+          Analisar vídeo (Diretor pensando • 0 créditos)
+        </button>
+      </div>
+
+      <div class="bg-card border border-border rounded-2xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-orange-400">Leitura do Diretor</span>
+          <span class="text-[11px] text-zinc-500">Editável antes de enviar</span>
+        </div>
+        <textarea id="directorAnalysis" rows="5" placeholder="A leitura do vídeo aparecerá aqui (personagens, ações, cenário, objetos, gancho e fala). Você também pode escrever ou ajustar manualmente..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs text-zinc-200 focus:outline-none focus:border-orange-500"></textarea>
+      </div>
+
+      <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
+        <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          2. Modificações, fala e variações
+        </label>
+
+        <div class="space-y-2 text-xs">
+          <label class="flex items-center gap-2.5">
+            <input id="modAvatar" type="checkbox" checked class="accent-orange-500 rounded" />
+            <span>Criar novos avatares / personagens</span>
+          </label>
+          <input id="descAvatar" type="text" placeholder="Ex: Menino de 6 anos com gorro azul e raposinha amigável" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+
+          <label class="flex items-center gap-2.5 pt-1">
+            <input id="modPlace" type="checkbox" class="accent-orange-500 rounded" />
+            <span>Mudar o local / cenário</span>
+          </label>
+          <input id="descPlace" type="text" placeholder="Ex: Floresta mágica ao entardecer com vaga-lumes" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+
+          <label class="flex items-center gap-2.5 pt-1">
+            <input id="modObjects" type="checkbox" class="accent-orange-500 rounded" />
+            <span>Mudar objetos / elementos em cena</span>
+          </label>
+          <input id="descObjects" type="text" placeholder="Ex: Lanterna dourada antiga e mapa de papel" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+
+          <label class="flex items-center gap-2.5 pt-1">
+            <input id="modAngles" type="checkbox" checked class="accent-orange-500 rounded" />
+            <span>Variar ângulos de câmera mantendo o restante fiel</span>
+          </label>
+        </div>
+
+        <!-- Controle anti-boca-mexendo-junto -->
+        <div class="pt-1 space-y-1.5">
+          <label class="block text-[11px] text-zinc-400">Quem fala na cena (evita boca mexendo junto)</label>
+          <select id="speechRuleVideo" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs">
+            <option value="single_speaker">Apenas 1 personagem fala (outros de boca fechada)</option>
+            <option value="voiceover_only">Narração em off (personagens sem mover a boca)</option>
+            <option value="alternating_cuts">Diálogo alternado por corte (foco em quem fala)</option>
+            <option value="free">Livre / conforme referência</option>
+          </select>
+          <input id="speakerDetailVideo" type="text" placeholder="Quem fala ou detalhe (ex: apenas o menino fala; raposa em silêncio, boca fechada)" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-2">
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Qtd. de vídeos/variações</label>
+            <input id="batchCount" type="number" min="1" max="20" value="3" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Idioma</label>
+            <select id="videoLang" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs">
+              <option value="Português">Português</option>
+              <option value="Inglês">Inglês</option>
+              <option value="Espanhol">Espanhol</option>
+              <option value="Alemão">Alemão</option>
+            </select>
+          </div>
+        </div>
+
+        <button type="button" onclick="sendJob('video')" class="w-full mt-2 py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
+          Enviar para a fila do PC
+        </button>
+      </div>
+    </section>
+
+    <!-- ABA 2: A PARTIR DE UMA IDEIA / LINK YOUTUBE -->
+    <section id="panelIdea" class="space-y-4 hidden">
+      <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
+        <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          1. Link do YouTube ou Ideia / Roteiro
+        </label>
+        <input id="ytLinkInput" type="url" placeholder="Link do YouTube (referência de estrutura/tema) — opcional" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+        <textarea id="ideaPromptInput" rows="4" placeholder="Escreva a história, tema ou o que acontece no vídeo para gerar várias cenas em sequência..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs focus:outline-none focus:border-orange-500"></textarea>
+
+        <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 pt-1">
+          2. Âncora fixa (personagens e cenários consistentes)
+        </label>
+        <textarea id="anchorInput" rows="3" placeholder="Ex: Personagens e cenário que não podem mudar entre as cenas (ex: menino Leo, camisa azul, cachorro Pipoca, casa na árvore)..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs focus:outline-none focus:border-orange-500"></textarea>
+
+        <div class="space-y-1.5">
+          <label class="block text-[11px] text-zinc-400">Quem fala nas cenas (evita boca mexendo junto)</label>
+          <select id="speechRuleIdea" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs">
+            <option value="single_speaker">Apenas 1 personagem fala por cena (demais de boca fechada)</option>
+            <option value="voiceover_only">Narração em off (personagens sem mover a boca)</option>
+            <option value="alternating_cuts">Diálogo alternado por corte (foco em quem fala)</option>
+            <option value="free">Livre / conforme roteiro</option>
+          </select>
+          <input id="speakerDetailIdea" type="text" placeholder="Ex: Narrador em off ou apenas 1 personagem ativo por corte" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Nº de cenas (vídeo longo)</label>
+            <input id="sceneCount" type="number" min="2" max="50" value="10" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Idioma</label>
+            <select id="ideaLang" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs">
+              <option value="Português">Português</option>
+              <option value="Inglês">Inglês</option>
+              <option value="Espanhol">Espanhol</option>
+            </select>
+          </div>
+        </div>
+
+        <button type="button" onclick="sendJob('idea_yt')" class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
+          Montar sequência e enviar para o PC
+        </button>
+      </div>
+    </section>
+
+    <!-- FILA DE PRODUÇÃO -->
+    <section class="mt-6 bg-card border border-border rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Fila de Produção</h2>
+        <span id="queueCount" class="text-xs text-zinc-500">0 itens</span>
+      </div>
+      <div id="queueList" class="space-y-2 text-xs">
+        <p class="text-zinc-500">Nenhum projeto na fila ainda.</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- Firebase SDK (modular v10) -->
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+    import {
+      getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp
+    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
+    };
+
+    let db = null;
+    const localQueue = [];
+
+    if (firebaseConfig.projectId) {
+      const app = initializeApp(firebaseConfig);
+      db = getFirestore(app);
+      document.getElementById('dbText').textContent = 'Firebase Online';
+      document.getElementById('dbDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+
+      const q = query(collection(db, 'video_jobs'), orderBy('createdAt', 'desc'));
+      onSnapshot(q, (snap) => {
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderQueue(items);
+      });
+    }
+
+    window.applyNichePreset = function () {
+      const preset = document.getElementById('nichePreset').value;
+      const styleInput = document.getElementById('styleAnchor');
+      const map = {
+        infantil_3d: 'Animação 3D expressiva, iluminação suave, cores vibrantes, consistência de personagens',
+        infantil_2d: 'Ilustração infantil 2D colorida, traço limpo, cenário acolhedor, mesma aparência entre cenas',
+        dark_story: 'Estética cinematográfica sombria, contraste dramático, atmosfera de mistério e tensão',
+        viral_ugc: 'Estilo realista e direto, iluminação natural, enquadramento dinâmico e foco na ação'
+      };
+      if (map[preset]) styleInput.value = map[preset];
+    };
+
+    window.switchTab = function (tab) {
+      const isVideo = tab === 'video';
+      document.getElementById('panelVideo').classList.toggle('hidden', !isVideo);
+      document.getElementById('panelIdea').classList.toggle('hidden', isVideo);
+
+      document.getElementById('tabVideo').className = isVideo
+        ? 'py-2.5 px-3 rounded-xl text-xs font-semibold bg-white text-zinc-950 transition'
+        : 'py-2.5 px-3 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white transition';
+
+      document.getElementById('tabIdea').className = !isVideo
+        ? 'py-2.5 px-3 rounded-xl text-xs font-semibold bg-white text-zinc-950 transition'
+        : 'py-2.5 px-3 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white transition';
+    };
+
+    document.getElementById('refVideoInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      document.getElementById('videoInfo').textContent = `Arquivo: ${file.name} (${mb} MB)`;
+      extractFrames(file);
+    });
+
+    function seekTo(video, time) {
+      return new Promise((resolve) => {
+        const onSeeked = () => {
+          video.removeEventListener('seeked', onSeeked);
+          resolve();
+        };
+        video.addEventListener('seeked', onSeeked);
+        video.currentTime = time;
+      });
+    }
+
+    async function extractFrames(file) {
+      const container = document.getElementById('framesPreview');
+      container.innerHTML = '<p class="col-span-4 text-[11px] text-zinc-400">Extraindo quadros...</p>';
+
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.src = url;
+      video.muted = true;
+      video.playsInline = true;
+
+      video.addEventListener('loadedmetadata', async () => {
+        const duration = video.duration || 1;
+        const times = [0.1, 0.35, 0.65, 0.9].map((p) =>
+          Math.min(duration - 0.1, Math.max(0.1, duration * p))
+        );
+        container.innerHTML = '';
+
+        for (const t of times) {
+          await seekTo(video, t);
+          const canvas = document.createElement('canvas');
+          canvas.width = 160;
+          canvas.height = 284;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const img = document.createElement('img');
+          img.src = canvas.toDataURL('image/jpeg', 0.7);
+          img.className = 'w-full h-24 object-cover rounded-lg border border-border';
+          container.appendChild(img);
+        }
+        URL.revokeObjectURL(url);
+      });
+    }
+
+    window.analyzeVideoFrames = function () {
+      const file = document.getElementById('refVideoInput').files[0];
+      const box = document.getElementById('directorAnalysis');
+      const style = document.getElementById('styleAnchor').value.trim();
+      const speechRule = document.getElementById('speechRuleVideo').value;
+      const speakerDetail = document.getElementById('speakerDetailVideo').value.trim();
+
+      if (!file && !box.value.trim()) {
+        box.value = 'Selecione um vídeo ou descreva manualmente a cena, personagens e ação.';
+        return;
+      }
+
+      box.value =
+        `Estilo base: ${style}\n` +
+        `Referência: ${file ? file.name : 'Descrição manual'}\n` +
+        `- Personagens e quantidades: [preencher ou ajustar]\n` +
+        `- Fala / Regra: ${speechRule}${speakerDetail ? ' (' + speakerDetail + ')' : ''}\n` +
+        `- Gancho / Ação principal: [o que acontece no início e durante a cena]\n` +
+        `- Cenário e objetos: [ambiente e itens fixos]\n` +
+        `- Ângulos de câmera: plano aberto -> detalhe/ação -> fechamento`;
+    };
+
+    window.sendJob = async function (mode) {
+      const styleAnchor = document.getElementById('styleAnchor').value.trim();
+      const job = mode === 'video'
+        ? {
+            mode: 'video_reference',
+            label: 'A partir de um vídeo',
+            styleAnchor,
+            analysis: document.getElementById('directorAnalysis').value.trim(),
+            changes: {
+              newAvatar: document.getElementById('modAvatar').checked ? document.getElementById('descAvatar').value.trim() : null,
+              newPlace: document.getElementById('modPlace').checked ? document.getElementById('descPlace').value.trim() : null,
+              newObjects: document.getElementById('modObjects').checked ? document.getElementById('descObjects').value.trim() : null,
+              varyAngles: document.getElementById('modAngles').checked
+            },
+            speech: {
+              rule: document.getElementById('speechRuleVideo').value,
+              detail: document.getElementById('speakerDetailVideo').value.trim()
+            },
+            variations: Number(document.getElementById('batchCount').value) || 1,
+            language: document.getElementById('videoLang').value,
+            status: 'pendente',
+            createdAt: serverTimestamp()
+          }
+        : {
+            mode: 'idea_or_youtube',
+            label: 'Ideia / Link YouTube',
+            styleAnchor,
+            ytLink: document.getElementById('ytLinkInput').value.trim(),
+            idea: document.getElementById('ideaPromptInput').value.trim(),
+            anchor: document.getElementById('anchorInput').value.trim(),
+            speech: {
+              rule: document.getElementById('speechRuleIdea').value,
+              detail: document.getElementById('speakerDetailIdea').value.trim()
+            },
+            scenes: Number(document.getElementById('sceneCount').value) || 10,
+            language: document.getElementById('ideaLang').value,
+            status: 'pendente',
+            createdAt: serverTimestamp()
+          };
+
+      if (db) {
+        await addDoc(collection(db, 'video_jobs'), job);
+      } else {
+        localQueue.unshift({ ...job, id: 'LOCAL-' + Date.now().toString().slice(-4) });
+        renderQueue(localQueue);
+      }
+    };
+
+    function renderQueue(items) {
+      const list = document.getElementById('queueList');
+      document.getElementById('queueCount').textContent = `${items.length} ${items.length === 1 ? 'item' : 'itens'}`;
+      if (!items.length) {
+        list.innerHTML = '<p class="text-zinc-500">Nenhum projeto na fila ainda.</p>';
+        return;
+      }
+
+      list.innerHTML = items.map((j) => `
+        <div class="flex items-center justify-between bg-bg border border-border rounded-xl px-3 py-2.5 gap-2">
+          <div class="min-w-0">
+            <p class="font-semibold text-zinc-100 truncate">${j.label || j.mode}</p>
+            <p class="text-[11px] text-zinc-400 truncate">
+              ${j.variations ? j.variations + ' variação(ões)' : (j.scenes || 1) + ' cenas'} • ${j.language || 'PT'} • ${j.speech?.rule || 'padrão'}
+            </p>
+          </div>
+          <span class="shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30">
+            ${j.status || 'pendente'}
+          </span>
+        </div>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
 
