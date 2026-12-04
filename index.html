@@ -222,17 +222,13 @@ import { initializeApp } from "firebase/app";
 // https://firebase.google.com/docs/web/setup#available-libraries
 
 // Your web app's Firebase configuration
-const firebaseConfig = {
-  apiKey: "AIzaSyBNSXPGa1OECh7IB_poD-KyFxx9CIYHJl4",
-  authDomain: "diretor-video-ia.firebaseapp.com",
-  projectId: "diretor-video-ia",
-  storageBucket: "diretor-video-ia.firebasestorage.app",
-  messagingSenderId: "249068579960",
-  appId: "1:249068579960:web:86789f789f8a8f93ea918d"
-};
-
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
+    const firebaseConfig = {
+      apiKey: "AIzaSyBNSXPGa1OECh7IB_poD-KyFxx9CIYHJl4",
+      authDomain: "diretor-video-ia.firebaseapp.com",
+      projectId: "diretor-video-ia",
+      storageBucket: "diretor-video-ia.firebasestorage.app",
+      messagingSenderId: "249068579960",
+      appId: "1:249068579960:web:86789f789f8a8f93ea918d"
     };
 
     let db = null;
@@ -250,6 +246,7 @@ const app = initializeApp(firebaseConfig);
         renderQueue(items);
       });
     }
+
 
     window.applyNichePreset = function () {
       const preset = document.getElementById('nichePreset').value;
