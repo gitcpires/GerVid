@@ -21,10 +21,10 @@
     };
   </script>
 </head>
-<body class="bg-bg text-zinc-100 min-h-screen pb-14">
-  <div class="max-w-xl mx-auto px-4 pt-6">
+<body class="bg-bg text-zinc-100 min-h-screen pb-16">
+  <div class="max-w-xl mx-auto px-4 pt-6 space-y-4">
     <!-- Cabeçalho -->
-    <header class="flex items-center justify-between mb-5">
+    <header class="flex items-center justify-between">
       <div>
         <h1 class="text-xl font-bold tracking-tight">Diretor de Vídeo IA</h1>
         <p class="text-xs text-zinc-400">Qualquer nicho • Fila sincronizada para o PC</p>
@@ -36,7 +36,7 @@
     </header>
 
     <!-- Estilo / Nicho Universal -->
-    <div class="bg-card border border-border rounded-2xl p-4 mb-4 space-y-2">
+    <div class="bg-card border border-border rounded-2xl p-4 space-y-2">
       <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
         Estilo visual / Nicho (Universal)
       </label>
@@ -52,8 +52,30 @@
       </div>
     </div>
 
+    <!-- Banco de Avatares -->
+    <section class="bg-card border border-border rounded-2xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-orange-400">
+          Banco de Avatares (Reaproveitar antes de criar)
+        </h2>
+        <span id="avatarBankCount" class="text-[11px] text-zinc-400">0 salvos</span>
+      </div>
+      <p class="text-[11px] text-zinc-400">
+        Selecione avatares já aprovados para reutilizar sem gastar criação nova. Só crie novos quando precisar de um personagem inédito.
+      </p>
+      <div id="avatarBankList" class="space-y-2 text-xs">
+        <p class="text-zinc-500">Carregando banco de avatares...</p>
+      </div>
+      <div class="pt-1 border-t border-border/70 flex gap-2">
+        <input id="quickAvatarName" type="text" placeholder="Nome do avatar (ex: Leo, Raposa Pipoca)" class="flex-1 bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+        <button type="button" onclick="saveAvatarToBank()" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-border text-xs font-semibold whitespace-nowrap">
+          + Salvar no banco
+        </button>
+      </div>
+    </section>
+
     <!-- 2 Abas Principais -->
-    <div class="grid grid-cols-2 gap-2 bg-card p-1.5 rounded-2xl border border-border mb-5">
+    <div class="grid grid-cols-2 gap-2 bg-card p-1.5 rounded-2xl border border-border">
       <button id="tabVideo" type="button" onclick="switchTab('video')" class="py-2.5 px-3 rounded-xl text-xs font-semibold bg-white text-zinc-950 transition">
         A partir de um vídeo
       </button>
@@ -66,16 +88,30 @@
     <section id="panelVideo" class="space-y-4">
       <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
         <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          1. Vídeo de referência
+          1. Vídeo de amostra / referência
         </label>
         <input id="refVideoInput" type="file" accept="video/*" class="block w-full text-xs text-zinc-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-orange-600 file:text-white hover:file:bg-orange-500" />
         <p id="videoInfo" class="text-xs text-zinc-400">Nenhum vídeo selecionado.</p>
 
         <div id="framesPreview" class="grid grid-cols-4 gap-2 pt-1"></div>
 
-        <button type="button" onclick="analyzeVideoFrames()" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-border transition">
-          Analisar vídeo (Diretor pensando • 0 créditos)
-        </button>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="analyzeVideoFrames()" class="py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-border transition">
+            Analisar vídeo (0 créditos)
+          </button>
+          <button type="button" onclick="suggestStoriesFromReference('video')" class="py-2.5 px-3 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 text-xs font-semibold border border-orange-500/40 transition">
+            Pedir ideias de histórias
+          </button>
+        </div>
+      </div>
+
+      <!-- Opções de histórias sugeridas pelo Diretor -->
+      <div id="storyIdeasVideoBox" class="hidden bg-card border border-orange-500/30 rounded-2xl p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-orange-400">Opções de histórias do Diretor</span>
+          <span class="text-[11px] text-zinc-400">Toque para usar</span>
+        </div>
+        <div id="storyIdeasVideoList" class="space-y-2"></div>
       </div>
 
       <div class="bg-card border border-border rounded-2xl p-4 space-y-2">
@@ -88,15 +124,20 @@
 
       <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
         <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          2. Modificações, fala e variações
+          2. Avatares, modificações e fala
         </label>
 
         <div class="space-y-2 text-xs">
           <label class="flex items-center gap-2.5">
-            <input id="modAvatar" type="checkbox" checked class="accent-orange-500 rounded" />
-            <span>Criar novos avatares / personagens</span>
+            <input id="modAvatar" type="checkbox" class="accent-orange-500 rounded" />
+            <span>Criar novo(s) avatar(es) no Nano Banana (baseado na amostra)</span>
           </label>
-          <input id="descAvatar" type="text" placeholder="Ex: Menino de 6 anos com gorro azul e raposinha amigável" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+          <div class="flex gap-2">
+            <button type="button" onclick="fillNewAvatarFromSample('video')" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-border text-[11px] font-semibold">
+              Puxar base da amostra
+            </button>
+            <input id="descAvatar" type="text" placeholder="Ex: Menino de 6 anos com gorro azul e raposinha amigável (baseado na amostra)" class="flex-1 bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+          </div>
 
           <label class="flex items-center gap-2.5 pt-1">
             <input id="modPlace" type="checkbox" class="accent-orange-500 rounded" />
@@ -128,10 +169,14 @@
           <input id="speakerDetailVideo" type="text" placeholder="Quem fala ou detalhe (ex: apenas o menino fala; raposa em silêncio, boca fechada)" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
         </div>
 
-        <div class="grid grid-cols-2 gap-3 pt-2">
+        <div class="grid grid-cols-3 gap-2.5 pt-2">
           <div>
-            <label class="block text-[11px] text-zinc-400 mb-1">Qtd. de vídeos/variações</label>
-            <input id="batchCount" type="number" min="1" max="20" value="3" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+            <label class="block text-[11px] text-zinc-400 mb-1">Qtd. de cenas</label>
+            <input id="videoSceneCount" type="number" min="1" max="50" value="6" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-zinc-400 mb-1">Variações</label>
+            <input id="batchCount" type="number" min="1" max="20" value="1" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
           </div>
           <div>
             <label class="block text-[11px] text-zinc-400 mb-1">Idioma</label>
@@ -159,9 +204,23 @@
         <input id="ytLinkInput" type="url" placeholder="Link do YouTube (referência de estrutura/tema) — opcional" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
         <textarea id="ideaPromptInput" rows="4" placeholder="Escreva a história, tema ou o que acontece no vídeo para gerar várias cenas em sequência..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs focus:outline-none focus:border-orange-500"></textarea>
 
-        <button type="button" onclick="analyzeIdeaOrLink()" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-border transition">
-          Analisar ideia / link (Diretor pensando • 0 créditos)
-        </button>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="analyzeIdeaOrLink()" class="py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-border transition">
+            Analisar ideia / link (0 créditos)
+          </button>
+          <button type="button" onclick="suggestStoriesFromReference('idea')" class="py-2.5 px-3 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 text-xs font-semibold border border-orange-500/40 transition">
+            Pedir ideias de histórias
+          </button>
+        </div>
+
+        <!-- Opções de histórias sugeridas pelo Diretor -->
+        <div id="storyIdeasIdeaBox" class="hidden bg-bg border border-orange-500/30 rounded-xl p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-orange-400">Opções de histórias do Diretor</span>
+            <span class="text-[11px] text-zinc-500">Toque para preencher</span>
+          </div>
+          <div id="storyIdeasIdeaList" class="space-y-2"></div>
+        </div>
 
         <div class="space-y-1.5 pt-1">
           <div class="flex items-center justify-between">
@@ -172,7 +231,18 @@
         </div>
 
         <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 pt-1">
-          2. Âncora fixa (personagens e cenários consistentes)
+          2. Criar novo avatar no Nano Banana (se não usar só do banco)
+        </label>
+        <div class="space-y-2 text-xs">
+          <label class="flex items-center gap-2.5">
+            <input id="modAvatarIdea" type="checkbox" class="accent-orange-500 rounded" />
+            <span>Gerar novo(s) avatar(es) no Nano Banana antes dos vídeos</span>
+          </label>
+          <input id="descAvatarIdea" type="text" placeholder="Ex: Menino Leo com camisa azul e cachorro Pipoca, animação 3D consistente" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+        </div>
+
+        <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 pt-1">
+          3. Âncora fixa (personagens e cenários consistentes)
         </label>
         <textarea id="anchorInput" rows="3" placeholder="Ex: Personagens e cenário que não podem mudar entre as cenas (ex: menino Leo, camisa azul, cachorro Pipoca, casa na árvore)..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs focus:outline-none focus:border-orange-500"></textarea>
 
@@ -208,8 +278,8 @@
       </div>
     </section>
 
-    <!-- FILA DE PRODUÇÃO -->
-    <section class="mt-6 bg-card border border-border rounded-2xl p-4 space-y-3">
+    <!-- FILA DE PRODUÇÃO + APROVAÇÃO DE AVATAR -->
+    <section class="bg-card border border-border rounded-2xl p-4 space-y-3">
       <div class="flex items-center justify-between">
         <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Fila de Produção</h2>
         <span id="queueCount" class="text-xs text-zinc-500">0 itens</span>
@@ -224,7 +294,7 @@
   <script type="module">
     import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
     import {
-      getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp
+      getFirestore, collection, addDoc, updateDoc, doc, onSnapshot, query, orderBy, serverTimestamp
     } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
     const firebaseConfig = {
@@ -238,6 +308,94 @@
 
     let db = null;
     const localQueue = [];
+    let localAvatars = JSON.parse(localStorage.getItem('diretor_avatars_v1') || '[]');
+    let bankAvatars = [...localAvatars];
+    const selectedAvatarIds = new Set();
+
+    function persistLocalAvatars() {
+      localStorage.setItem('diretor_avatars_v1', JSON.stringify(localAvatars));
+    }
+
+    function renderAvatarBank() {
+      const list = document.getElementById('avatarBankList');
+      document.getElementById('avatarBankCount').textContent = `${bankAvatars.length} ${bankAvatars.length === 1 ? 'salvo' : 'salvos'}`;
+
+      if (!bankAvatars.length) {
+        list.innerHTML = '<p class="text-zinc-500">Nenhum avatar salvo ainda. Salve um acima ou aprove um avatar gerado no Nano Banana.</p>';
+        return;
+      }
+
+      list.innerHTML = bankAvatars.map((av) => {
+        const checked = selectedAvatarIds.has(av.id);
+        return `
+          <label class="flex items-start justify-between gap-2 bg-bg border ${checked ? 'border-orange-500/60' : 'border-border'} rounded-xl px-3 py-2 cursor-pointer">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleAvatarSelection('${av.id}')" class="mt-0.5 accent-orange-500 rounded" />
+              <div class="min-w-0">
+                <p class="font-semibold text-zinc-100 truncate">${escapeHtml(av.name || 'Avatar')}</p>
+                <p class="text-[11px] text-zinc-400 truncate">${escapeHtml(av.description || av.styleAnchor || '')}</p>
+              </div>
+            </div>
+            <span class="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-border">
+              ${escapeHtml(av.source || 'banco')}
+            </span>
+          </label>
+        `;
+      }).join('');
+    }
+
+    window.toggleAvatarSelection = function (id) {
+      if (selectedAvatarIds.has(id)) selectedAvatarIds.delete(id);
+      else selectedAvatarIds.add(id);
+      syncSelectedAvatarsToAnchor();
+      renderAvatarBank();
+    };
+
+    function syncSelectedAvatarsToAnchor() {
+      const chosen = bankAvatars.filter((a) => selectedAvatarIds.has(a.id));
+      if (!chosen.length) return;
+      const summary = chosen.map((a) => `${a.name}: ${a.description || a.styleAnchor || 'personagem consistente'}`).join(' | ');
+      const anchorEl = document.getElementById('anchorInput');
+      if (anchorEl && !anchorEl.value.trim()) {
+        anchorEl.value = summary;
+      }
+    }
+
+    window.saveAvatarToBank = async function (customData = null) {
+      const nameInput = document.getElementById('quickAvatarName');
+      const name = (customData?.name || nameInput?.value || '').trim();
+      const styleAnchor = (customData?.styleAnchor || document.getElementById('styleAnchor').value || '').trim();
+      const description = (
+        customData?.description ||
+        document.getElementById('descAvatar').value.trim() ||
+        document.getElementById('descAvatarIdea').value.trim() ||
+        styleAnchor
+      ).trim();
+
+      if (!name && !customData) {
+        nameInput?.focus();
+        return;
+      }
+
+      const payload = {
+        name: name || 'Avatar Aprovado',
+        description,
+        styleAnchor,
+        source: customData?.source || 'manual',
+        createdAt: serverTimestamp()
+      };
+
+      if (db) {
+        await addDoc(collection(db, 'avatars'), payload);
+      } else {
+        const item = { id: 'AV-' + Date.now().toString().slice(-5), ...payload };
+        localAvatars.unshift(item);
+        persistLocalAvatars();
+        bankAvatars = [...localAvatars];
+        renderAvatarBank();
+      }
+      if (!customData && nameInput) nameInput.value = '';
+    };
 
     if (firebaseConfig.projectId) {
       const app = initializeApp(firebaseConfig);
@@ -245,11 +403,28 @@
       document.getElementById('dbText').textContent = 'Firebase Online';
       document.getElementById('dbDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
 
-      const q = query(collection(db, 'video_jobs'), orderBy('createdAt', 'desc'));
-      onSnapshot(q, (snap) => {
+      const qJobs = query(collection(db, 'video_jobs'), orderBy('createdAt', 'desc'));
+      onSnapshot(qJobs, (snap) => {
         const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         renderQueue(items);
       });
+
+      const qAvatars = query(collection(db, 'avatars'), orderBy('createdAt', 'desc'));
+      onSnapshot(qAvatars, (snap) => {
+        const remote = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        bankAvatars = remote.length ? remote : [...localAvatars];
+        renderAvatarBank();
+      });
+    } else {
+      renderAvatarBank();
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
     window.applyNichePreset = function () {
@@ -336,6 +511,7 @@
       const style = document.getElementById('styleAnchor').value.trim();
       const speechRule = document.getElementById('speechRuleVideo').value;
       const speakerDetail = document.getElementById('speakerDetailVideo').value.trim();
+      const chosenAvatars = bankAvatars.filter((a) => selectedAvatarIds.has(a.id)).map((a) => a.name);
 
       if (!file && !box.value.trim()) {
         box.value = 'Selecione um vídeo ou descreva manualmente a cena, personagens e ação.';
@@ -344,12 +520,25 @@
 
       box.value =
         `Estilo base: ${style}\n` +
-        `Referência: ${file ? file.name : 'Descrição manual'}\n` +
-        `- Personagens e quantidades: [preencher ou ajustar]\n` +
-        `- Fala / Regra: ${speechRule}${speakerDetail ? ' (' + speakerDetail + ')' : ''}\n` +
+        `Amostra: ${file ? file.name : 'Descrição manual'}\n` +
+        `Avatares do banco selecionados: ${chosenAvatars.length ? chosenAvatars.join(', ') : 'nenhum selecionado ainda'}\n` +
+        `- Características da amostra: [preencher papel, expressão, proporção e roupas da amostra]\n` +
+        `- Regra de fala: ${speechRule}${speakerDetail ? ' (' + speakerDetail + ')' : ''}\n` +
         `- Gancho / Ação principal: [o que acontece no início e durante a cena]\n` +
         `- Cenário e objetos: [ambiente e itens fixos]\n` +
         `- Ângulos de câmera: plano aberto -> detalhe/ação -> fechamento`;
+    };
+
+    window.fillNewAvatarFromSample = function (tab) {
+      const style = document.getElementById('styleAnchor').value.trim();
+      const file = document.getElementById('refVideoInput').files[0];
+      const analysis = document.getElementById('directorAnalysis').value.trim();
+      const baseText = `Baseado na amostra (${file ? file.name : 'referência'}) e leitura do Diretor — ${style}${analysis ? ' | ' + analysis.slice(0, 120) : ''}`;
+      if (tab === 'video') {
+        document.getElementById('modAvatar').checked = true;
+        const inp = document.getElementById('descAvatar');
+        if (!inp.value.trim()) inp.value = baseText;
+      }
     };
 
     window.analyzeIdeaOrLink = function () {
@@ -375,19 +564,102 @@
         `Âncora fixa: ${anchor || '[definir personagens e cenário fixos]'}\n` +
         `Sequência: ${scenes} cenas em ${lang}\n` +
         `Regra de fala: ${speechRule}${speakerDetail ? ' (' + speakerDetail + ')' : ''}\n` +
-        `Estrutura sugerida: Cena 1 (gancho) -> Cenas 2 a ${Math.max(2, scenes - 1)} (desenvolvimento com consistência) -> Cena ${scenes} (desfecho)`;
+        `Estrutura: Cena 1 (gancho) -> Cenas 2 a ${Math.max(2, scenes - 1)} (desenvolvimento consistente) -> Cena ${scenes} (desfecho)`;
+    };
+
+    window.suggestStoriesFromReference = function (sourceTab) {
+      const isVideo = sourceTab === 'video';
+      const refLabel = isVideo
+        ? (document.getElementById('refVideoInput').files[0]?.name || document.getElementById('directorAnalysis').value.trim() || 'vídeo de amostra')
+        : (document.getElementById('ytLinkInput').value.trim() || document.getElementById('ideaPromptInput').value.trim() || 'link/ideia de referência');
+      const style = document.getElementById('styleAnchor').value.trim();
+      const chosenNames = bankAvatars.filter((a) => selectedAvatarIds.has(a.id)).map((a) => a.name).join(' e ') || 'os personagens principais';
+      const ruleText = isVideo
+        ? document.getElementById('speechRuleVideo').value
+        : document.getElementById('speechRuleIdea').value;
+
+      const options = [
+        {
+          title: 'Opção 1 · A descoberta inesperada',
+          hook: `Logo no início, ${chosenNames} encontra algo incomum ligado a "${refLabel}" e precisa resolver um pequeno mistério.`,
+          script: `História de aventura e curiosidade (${style}) baseada em "${refLabel}". ${chosenNames} segue pistas visuais até encontrar a solução no final. Regra de fala: ${ruleText}.`
+        },
+        {
+          title: 'Opção 2 · Trabalho em equipe e virada',
+          hook: `Um plano simples de ${chosenNames} sai diferente do esperado, exigindo criatividade e ajuda mútua.`,
+          script: `História dinâmica e envolvente (${style}) inspirada em "${refLabel}". Cada cena avança um passo do plano com consistência visual e desfecho marcante. Regra de fala: ${ruleText}.`
+        },
+        {
+          title: 'Opção 3 · Jornada curta com lição',
+          hook: `${chosenNames} embarca em uma jornada rápida com um objetivo claro e uma surpresa no caminho.`,
+          script: `História direta e cativante (${style}) a partir de "${refLabel}", com começo forte, desenvolvimento progressivo e encerramento memorável. Regra de fala: ${ruleText}.`
+        }
+      ];
+
+      const box = document.getElementById(isVideo ? 'storyIdeasVideoBox' : 'storyIdeasIdeaBox');
+      const list = document.getElementById(isVideo ? 'storyIdeasVideoList' : 'storyIdeasIdeaList');
+      box.classList.remove('hidden');
+
+      list.innerHTML = options.map((opt, idx) => `
+        <div class="bg-card border border-border rounded-xl p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-semibold text-zinc-100 text-xs">${escapeHtml(opt.title)}</p>
+            <button type="button" onclick='applyStoryOption(${JSON.stringify(sourceTab)}, ${idx})' class="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">
+              Usar história
+            </button>
+          </div>
+          <p class="text-[11px] text-zinc-400">${escapeHtml(opt.hook)}</p>
+        </div>
+      `).join('');
+
+      window.__lastStoryOptions = options;
+    };
+
+    window.applyStoryOption = function (sourceTab, index) {
+      const opt = (window.__lastStoryOptions || [])[index];
+      if (!opt) return;
+      if (sourceTab === 'video') {
+        const box = document.getElementById('directorAnalysis');
+        box.value = `${box.value ? box.value + '\n\n' : ''}História escolhida: ${opt.title}\n${opt.script}`;
+      } else {
+        switchTab('idea');
+        document.getElementById('ideaPromptInput').value = opt.script;
+        document.getElementById('ideaDirectorAnalysis').value = `${opt.title}\nGancho: ${opt.hook}\nRoteiro: ${opt.script}`;
+      }
     };
 
     window.sendJob = async function (mode) {
       const styleAnchor = document.getElementById('styleAnchor').value.trim();
+      const selectedAvatars = bankAvatars
+        .filter((a) => selectedAvatarIds.has(a.id))
+        .map((a) => ({ id: a.id, name: a.name, description: a.description || '' }));
+
+      const createNewAvatar = mode === 'video'
+        ? document.getElementById('modAvatar').checked
+        : document.getElementById('modAvatarIdea').checked;
+
+      const newAvatarDesc = mode === 'video'
+        ? document.getElementById('descAvatar').value.trim()
+        : document.getElementById('descAvatarIdea').value.trim();
+
+      const needsAvatarApproval = Boolean(createNewAvatar);
+      const initialStatus = needsAvatarApproval ? 'aguardando_aprovacao_avatar' : 'pendente';
+
       const job = mode === 'video'
         ? {
             mode: 'video_reference',
             label: 'A partir de um vídeo',
             styleAnchor,
             analysis: document.getElementById('directorAnalysis').value.trim(),
+            selectedAvatars,
+            avatarGeneration: {
+              createNew: createNewAvatar,
+              basedOnSample: true,
+              description: newAvatarDesc,
+              approved: !needsAvatarApproval
+            },
             changes: {
-              newAvatar: document.getElementById('modAvatar').checked ? document.getElementById('descAvatar').value.trim() : null,
+              newAvatar: createNewAvatar ? newAvatarDesc : null,
               newPlace: document.getElementById('modPlace').checked ? document.getElementById('descPlace').value.trim() : null,
               newObjects: document.getElementById('modObjects').checked ? document.getElementById('descObjects').value.trim() : null,
               varyAngles: document.getElementById('modAngles').checked
@@ -396,9 +668,10 @@
               rule: document.getElementById('speechRuleVideo').value,
               detail: document.getElementById('speakerDetailVideo').value.trim()
             },
+            scenes: Number(document.getElementById('videoSceneCount').value) || 6,
             variations: Number(document.getElementById('batchCount').value) || 1,
             language: document.getElementById('videoLang').value,
-            status: 'pendente',
+            status: initialStatus,
             createdAt: serverTimestamp()
           }
         : {
@@ -409,13 +682,20 @@
             idea: document.getElementById('ideaPromptInput').value.trim(),
             directorPlan: document.getElementById('ideaDirectorAnalysis').value.trim(),
             anchor: document.getElementById('anchorInput').value.trim(),
+            selectedAvatars,
+            avatarGeneration: {
+              createNew: createNewAvatar,
+              basedOnSample: false,
+              description: newAvatarDesc,
+              approved: !needsAvatarApproval
+            },
             speech: {
               rule: document.getElementById('speechRuleIdea').value,
               detail: document.getElementById('speakerDetailIdea').value.trim()
             },
             scenes: Number(document.getElementById('sceneCount').value) || 10,
             language: document.getElementById('ideaLang').value,
-            status: 'pendente',
+            status: initialStatus,
             createdAt: serverTimestamp()
           };
 
@@ -427,6 +707,30 @@
       }
     };
 
+    window.approveAvatarForJob = async function (jobId, description, styleAnchor) {
+      await saveAvatarToBank({
+        name: `Avatar Nano Banana (${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})`,
+        description: description || styleAnchor || 'Avatar aprovado no Nano Banana',
+        styleAnchor,
+        source: 'nano-banana-aprovado'
+      });
+
+      if (db && !String(jobId).startsWith('LOCAL-')) {
+        await updateDoc(doc(db, 'video_jobs', jobId), {
+          status: 'aprovado_para_video',
+          'avatarGeneration.approved': true,
+          approvedAt: serverTimestamp()
+        });
+      } else {
+        const idx = localQueue.findIndex((x) => x.id === jobId);
+        if (idx >= 0) {
+          localQueue[idx].status = 'aprovado_para_video';
+          localQueue[idx].avatarGeneration = { ...(localQueue[idx].avatarGeneration || {}), approved: true };
+          renderQueue(localQueue);
+        }
+      }
+    };
+
     function renderQueue(items) {
       const list = document.getElementById('queueList');
       document.getElementById('queueCount').textContent = `${items.length} ${items.length === 1 ? 'item' : 'itens'}`;
@@ -435,19 +739,34 @@
         return;
       }
 
-      list.innerHTML = items.map((j) => `
-        <div class="flex items-center justify-between bg-bg border border-border rounded-xl px-3 py-2.5 gap-2">
-          <div class="min-w-0">
-            <p class="font-semibold text-zinc-100 truncate">${j.label || j.mode}</p>
-            <p class="text-[11px] text-zinc-400 truncate">
-              ${j.variations ? j.variations + ' variação(ões)' : (j.scenes || 1) + ' cenas'} • ${j.language || 'PT'} • ${j.speech?.rule || 'padrão'}
-            </p>
+      list.innerHTML = items.map((j) => {
+        const st = j.status || 'pendente';
+        const needsApproval = st === 'aguardando_aprovacao_avatar';
+        const avDesc = j.avatarGeneration?.description || j.changes?.newAvatar || '';
+        return `
+          <div class="bg-bg border border-border rounded-xl px-3 py-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-semibold text-zinc-100 truncate">${escapeHtml(j.label || j.mode)}</p>
+                <p class="text-[11px] text-zinc-400 truncate">
+                  ${(j.scenes || 1)} cena(s)${j.variations ? ' • ' + j.variations + ' var.' : ''} • ${escapeHtml(j.language || 'PT')} • ${escapeHtml(j.speech?.rule || 'padrão')}
+                </p>
+              </div>
+              <span class="shrink-0 text-[11px] px-2.5 py-1 rounded-full ${needsApproval ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'bg-orange-500/15 text-orange-300 border border-orange-500/30'}">
+                ${escapeHtml(st)}
+              </span>
+            </div>
+            ${needsApproval ? `
+              <div class="pt-1 border-t border-border/70 flex items-center justify-between gap-2">
+                <p class="text-[11px] text-amber-200/90 truncate">Avatar Nano Banana: ${escapeHtml(avDesc || 'aguardando geração/aprovação')}</p>
+                <button type="button" onclick='approveAvatarForJob(${JSON.stringify(j.id)}, ${JSON.stringify(avDesc)}, ${JSON.stringify(j.styleAnchor || '')})' class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-semibold text-white">
+                  Aprovar e salvar no banco
+                </button>
+              </div>
+            ` : ''}
           </div>
-          <span class="shrink-0 text-[11px] px-2.5 py-1 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30">
-            ${j.status || 'pendente'}
-          </span>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
   </script>
 </body>
