@@ -159,6 +159,18 @@
         <input id="ytLinkInput" type="url" placeholder="Link do YouTube (referência de estrutura/tema) — opcional" class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
         <textarea id="ideaPromptInput" rows="4" placeholder="Escreva a história, tema ou o que acontece no vídeo para gerar várias cenas em sequência..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs focus:outline-none focus:border-orange-500"></textarea>
 
+        <button type="button" onclick="analyzeIdeaOrLink()" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold border border-border transition">
+          Analisar ideia / link (Diretor pensando • 0 créditos)
+        </button>
+
+        <div class="space-y-1.5 pt-1">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-orange-400">Leitura do Diretor (Roteiro / Cenas)</span>
+            <span class="text-[11px] text-zinc-500">Editável antes de enviar</span>
+          </div>
+          <textarea id="ideaDirectorAnalysis" rows="5" placeholder="A leitura da ideia ou link aparecerá aqui para você ajustar antes de montar a sequência..." class="w-full bg-bg border border-border rounded-xl p-3 text-xs text-zinc-200 focus:outline-none focus:border-orange-500"></textarea>
+        </div>
+
         <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 pt-1">
           2. Âncora fixa (personagens e cenários consistentes)
         </label>
@@ -340,6 +352,32 @@
         `- Ângulos de câmera: plano aberto -> detalhe/ação -> fechamento`;
     };
 
+    window.analyzeIdeaOrLink = function () {
+      const ytLink = document.getElementById('ytLinkInput').value.trim();
+      const idea = document.getElementById('ideaPromptInput').value.trim();
+      const anchor = document.getElementById('anchorInput').value.trim();
+      const scenes = Number(document.getElementById('sceneCount').value) || 10;
+      const lang = document.getElementById('ideaLang').value;
+      const style = document.getElementById('styleAnchor').value.trim();
+      const speechRule = document.getElementById('speechRuleIdea').value;
+      const speakerDetail = document.getElementById('speakerDetailIdea').value.trim();
+      const box = document.getElementById('ideaDirectorAnalysis');
+
+      if (!ytLink && !idea && !box.value.trim()) {
+        box.value = 'Cole um link do YouTube ou escreva uma ideia para o Diretor estruturar as cenas.';
+        return;
+      }
+
+      box.value =
+        `Estilo base: ${style}\n` +
+        `Referência YT: ${ytLink || 'Não informado'}\n` +
+        `Ideia / Tema: ${idea || '[descrever o tema/história]'}\n` +
+        `Âncora fixa: ${anchor || '[definir personagens e cenário fixos]'}\n` +
+        `Sequência: ${scenes} cenas em ${lang}\n` +
+        `Regra de fala: ${speechRule}${speakerDetail ? ' (' + speakerDetail + ')' : ''}\n` +
+        `Estrutura sugerida: Cena 1 (gancho) -> Cenas 2 a ${Math.max(2, scenes - 1)} (desenvolvimento com consistência) -> Cena ${scenes} (desfecho)`;
+    };
+
     window.sendJob = async function (mode) {
       const styleAnchor = document.getElementById('styleAnchor').value.trim();
       const job = mode === 'video'
@@ -369,6 +407,7 @@
             styleAnchor,
             ytLink: document.getElementById('ytLinkInput').value.trim(),
             idea: document.getElementById('ideaPromptInput').value.trim(),
+            directorPlan: document.getElementById('ideaDirectorAnalysis').value.trim(),
             anchor: document.getElementById('anchorInput').value.trim(),
             speech: {
               rule: document.getElementById('speechRuleIdea').value,
