@@ -18,7 +18,7 @@ export async function runPipeline({
   ytLink = '',
   outName = '',
   music = true,
-  musicVolume = 0.12
+  musicVolume = 0.32
 }) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const dir = path.join(OUTPUT_DIR, `${stamp}-${slugify(outName || topic)}`);

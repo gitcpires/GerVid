@@ -13,7 +13,7 @@ function hasFlag(name) {
 }
 
 const music = !hasFlag('no-music');
-const musicVolume = Number(arg('music-volume', '0.12')) || 0.12;
+const musicVolume = Number(arg('music-volume', '0.32')) || 0.32;
 const reuseDir = arg('reuse', '');
 
 if (reuseDir) {

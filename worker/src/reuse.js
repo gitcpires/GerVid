@@ -5,7 +5,7 @@ import { addMusic, generateDarkMusic } from './music.js';
 
 // Remonta um vídeo a partir de uma pasta já gerada, sem gastar créditos:
 // reaproveita sceneNN.png, sceneNN.mp3 e sceneNN.ass existentes.
-export async function rebuildFromFolder(dir, { music = true, musicVolume = 0.12 } = {}) {
+export async function rebuildFromFolder(dir, { music = true, musicVolume = 0.32 } = {}) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(abs)) throw new Error(`Pasta não encontrada: ${abs}`);
 
@@ -48,6 +48,8 @@ export async function rebuildFromFolder(dir, { music = true, musicVolume = 0.12 
     finalPath = path.join(abs, 'video.mp4');
     console.log('[reuse] mixando trilha...');
     await addMusic(silentFinal, track, finalPath, { volume: musicVolume });
+    // cópia com nome explícito, para não restar dúvida de qual versão tem trilha
+    fs.copyFileSync(finalPath, path.join(abs, 'video-com-trilha.mp4'));
     fs.rmSync(silentFinal, { force: true });
   } else {
     finalPath = path.join(abs, 'video.mp4');

@@ -77,10 +77,15 @@ Opções:
 | `--lang` | idioma da narração (padrão: Português) |
 | `--name` | nome curto da pasta de saída |
 | `--no-music` | desativa a trilha sonora |
-| `--music-volume` | volume da trilha de 0 a 1 (padrão: 0.12) |
+| `--music-volume` | volume da trilha de 0 a 1 (padrão: 0.32) |
 
 Saída em `worker/output/<data>-<nome>/`:
 `video.mp4`, `script.json`, imagens, áudios, legendas `.ass` e (se houver `--yt`) `reference.json`.
+Quando a trilha está ativa, também é gerado `video-com-trilha.mp4` (mesma coisa, com nome
+explícito) e `trilha.mp3` (a trilha isolada, para conferir o som).
+
+A trilha é um drone ambiente sintetizado localmente: sub-grave (55/82/110 Hz) + pad de
+ruído filtrado em ~450 Hz + ar agudo, normalizado em -20 LUFS e mixado a 32% sob a voz.
 
 ## Configuração (.env)
 
