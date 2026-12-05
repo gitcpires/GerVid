@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import {
   analyzeProject,
@@ -78,6 +79,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       return res.end();
+    }
+
+    // Painel web servido pela própria ponte: http://127.0.0.1:8765/
+    if ((url.pathname === '/' || url.pathname === '/index.html') && req.method === 'GET') {
+      const file = fileURLToPath(new URL('../../../index.html', import.meta.url));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return fs.createReadStream(file).pipe(res);
     }
 
     if (url.pathname === '/health') {
