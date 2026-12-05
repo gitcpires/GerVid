@@ -18,6 +18,20 @@ export async function askGemini(prompt, { timeoutSec = 300 } = {}) {
   return result?.data?.answer || result?.answer || '';
 }
 
+// Envia um prompt + até 6 imagens de referência (anexadas no chat do Gemini).
+export async function askGeminiWithImages(prompt, images, { timeoutSec = 420 } = {}) {
+  const payload = {
+    prompt,
+    images: (images || []).slice(0, 6).map((img, i) => ({
+      b64: img.b64,
+      mime: img.mime || 'image/jpeg',
+      name: img.name || `ref${i + 1}.jpg`
+    }))
+  };
+  const result = await enqueueAndWait('gemini_ask_images', payload, timeoutSec);
+  return result?.data?.answer || result?.answer || '';
+}
+
 function extractJson(text) {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');

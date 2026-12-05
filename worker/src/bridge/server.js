@@ -1,14 +1,54 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import {
+  analyzeProject,
+  createProject,
+  expandIdea,
+  getProject,
+  listProjects,
+  markProjectError,
+  suggestIdeas
+} from '../director.js';
 
 const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
 const jobs = new Map();
+const runningActions = new Map(); // projectId -> etapa em andamento
 let lastPollAt = 0;
 const pollers = new Map(); // versão -> timestamp da última consulta
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(obj));
+}
+
+// Compara versões de extensão; 'antiga' conta como a mais baixa.
+function versionScore(v) {
+  if (!v || v === 'antiga') return [0];
+  return String(v)
+    .split('.')
+    .map((n) => Number(n) || 0);
+}
+
+function isNewer(a, b) {
+  const va = versionScore(a);
+  const vb = versionScore(b);
+  const len = Math.max(va.length, vb.length);
+  for (let i = 0; i < len; i++) {
+    const x = va[i] || 0;
+    const y = vb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+// Só a versão mais nova ativa pode pegar trabalhos (evita a extensão antiga roubar o job).
+function newestActiveVersion() {
+  let best = null;
+  for (const [v, at] of pollers.entries()) {
+    if (Date.now() - at > 6000) continue;
+    if (!best || isNewer(v, best)) best = v;
+  }
+  return best;
 }
 
 function readBody(req) {
@@ -32,6 +72,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       return res.end();
@@ -76,6 +117,14 @@ const server = http.createServer(async (req, res) => {
         .filter(Boolean);
       const version = url.searchParams.get('v') || 'antiga';
       pollers.set(version, Date.now());
+
+      // a versão antiga não pode reivindicar jobs enquanto a nova estiver ativa
+      const newest = newestActiveVersion();
+      if (newest && newest !== version) {
+        res.writeHead(204, { 'X-Bridge-Version': version });
+        return res.end();
+      }
+
       const job = [...jobs.values()].find(
         (j) => j.status === 'pending' && caps.length > 0 && caps.includes(j.type)
       );
@@ -104,7 +153,59 @@ const server = http.createServer(async (req, res) => {
       const id = url.pathname.split('/')[2];
       const job = jobs.get(id);
       if (!job) return json(res, 404, { error: 'job desconhecido' });
+      // watchdog: se a extensão morreu no meio, libera o cliente em vez de travar
+      if (job.status === 'running' && job.startedAt && Date.now() - job.startedAt > 8 * 60 * 1000) {
+        job.status = 'error';
+        job.error = 'A extensão não respondeu a tempo (job travado)';
+        job.finishedAt = Date.now();
+      }
       return json(res, 200, job);
+    }
+
+    // ---- API do Diretor (usada pelo index.html) ----
+    if (url.pathname === '/api/projects' && req.method === 'GET') {
+      return json(res, 200, { projects: listProjects() });
+    }
+
+    if (url.pathname === '/api/projects' && req.method === 'POST') {
+      const body = await readBody(req);
+      const project = createProject(body);
+      return json(res, 200, { project });
+    }
+
+    const apiMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(analyze|ideas|expand))?$/);
+    if (apiMatch) {
+      const id = decodeURIComponent(apiMatch[1]);
+      const action = apiMatch[2];
+      try {
+        if (!action && req.method === 'GET') {
+          const project = getProject(id);
+          return json(res, 200, { project, running: runningActions.get(id) || null });
+        }
+        if (action && req.method === 'POST') {
+          if (runningActions.has(id)) {
+            return json(res, 409, { error: `Já existe uma etapa em andamento: ${runningActions.get(id)}` });
+          }
+          let body = {};
+          if (action === 'expand') body = await readBody(req);
+          const job =
+            action === 'analyze'
+              ? () => analyzeProject(id)
+              : action === 'ideas'
+                ? () => suggestIdeas(id)
+                : () => expandIdea(id, body.index ?? 0);
+
+          runningActions.set(id, action);
+          // roda em segundo plano: o site consulta o projeto até a etapa terminar
+          job()
+            .catch((e) => markProjectError(id, e.message))
+            .finally(() => runningActions.delete(id));
+
+          return json(res, 202, { started: action, project: getProject(id) });
+        }
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
     }
 
     return json(res, 404, { error: 'rota desconhecida' });

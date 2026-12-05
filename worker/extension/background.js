@@ -2,12 +2,16 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.3.0';
-const CAPS = ['gemini_ask', 'gemini_read', 'gemini_image', 'open_url'].join(',');
+const VERSION = '0.5.0';
+const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let busy = false;
+
 async function poll() {
+  if (busy) return;
+  busy = true;
   try {
     const res = await fetch(`${BRIDGE}/next?caps=${CAPS}&v=${VERSION}`);
     if (res.status !== 200) return;
@@ -18,6 +22,7 @@ async function poll() {
     } catch (e) {
       out = { ok: false, error: String((e && e.message) || e) };
     }
+    if (out && out.queued) return; // o content script devolve o resultado direto na ponte
     await fetch(`${BRIDGE}/result`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -25,6 +30,8 @@ async function poll() {
     });
   } catch {
     // ponte desligada: tenta de novo no próximo ciclo
+  } finally {
+    busy = false;
   }
 }
 
@@ -70,6 +77,22 @@ function patternMatches(url, pattern) {
 }
 
 async function runJob(job) {
+  // Trabalhos do Gemini rodam no content script da aba (não morrem com o service worker).
+  const GEMINI_TYPES = ['gemini_ask', 'gemini_ask_images', 'gemini_image', 'gemini_read'];
+  if (GEMINI_TYPES.includes(job.type)) {
+    const tabId = await getTab('https://gemini.google.com/*', 'https://gemini.google.com/app');
+    await sleep(600 + Math.random() * 800);
+    const msg = { type: 'gv_job', job };
+    try {
+      await chrome.tabs.sendMessage(tabId, msg);
+    } catch {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+      await sleep(600);
+      await chrome.tabs.sendMessage(tabId, msg);
+    }
+    return { ok: true, queued: true };
+  }
+
   if (job.type === 'gemini_ask') {
     const prompt = String(job.payload.prompt || '');
     if (!prompt) return { ok: false, error: 'prompt vazio' };
@@ -79,6 +102,20 @@ async function runJob(job) {
       target: { tabId },
       func: geminiAskInPage,
       args: [prompt]
+    });
+    return res?.result || { ok: false, error: 'sem resultado do script' };
+  }
+  if (job.type === 'gemini_ask_images') {
+    const prompt = String(job.payload.prompt || '');
+    const images = Array.isArray(job.payload.images) ? job.payload.images : [];
+    if (!prompt) return { ok: false, error: 'prompt vazio' };
+    if (!images.length) return { ok: false, error: 'nenhuma imagem recebida' };
+    const tabId = await getTab('https://gemini.google.com/*', 'https://gemini.google.com/app');
+    await sleep(1500 + Math.random() * 1200);
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: geminiAskImagesInPage,
+      args: [prompt, images]
     });
     return res?.result || { ok: false, error: 'sem resultado do script' };
   }
@@ -251,6 +288,131 @@ function geminiReadInPage() {
   };
 }
 
+// Executada DENTRO da página do Gemini: anexa até 6 imagens + prompt e espera a resposta.
+async function geminiAskImagesInPage(promptText, images) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const waitFor = async (fn, timeout = 60000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < timeout) {
+        const v = fn();
+        if (v) return v;
+        await sleep(400);
+      }
+      return null;
+    };
+
+    // começa uma conversa nova para não acumular contexto (respostas mais rápidas)
+    const newChat = document.querySelector(
+      '[aria-label*="New chat"], [aria-label*="Nova conversa"], [aria-label*="Novo chat"]'
+    );
+    if (newChat) {
+      newChat.click();
+      await sleep(1800 + Math.random() * 1200);
+    }
+
+    const b64ToFile = (img, i) => {
+      const bin = atob(img.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      return new File([bytes], img.name || `ref${i + 1}.jpg`, { type: img.mime || 'image/jpeg' });
+    };
+
+    const files = (images || []).map(b64ToFile);
+    if (!files.length) return { ok: false, error: 'nenhuma imagem recebida' };
+
+    const input = await waitFor(() =>
+      document.querySelector('rich-textarea div[contenteditable="true"], div[contenteditable="true"]')
+    );
+    if (!input) return { ok: false, error: 'campo de mensagem do Gemini não encontrado' };
+
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+
+    const fileInput = document.querySelector('input[type="file"]');
+    if (fileInput) {
+      fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      input.focus();
+      await sleep(300);
+      const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+      input.dispatchEvent(ev);
+    }
+
+    // espera o Gemini terminar de processar os anexos
+    const beforeImgs = document.querySelectorAll('img').length;
+    await waitFor(
+      () => document.querySelectorAll('img').length > beforeImgs,
+      30000
+    );
+    await sleep(2500 + files.length * 900);
+
+    input.focus();
+    await sleep(300 + Math.random() * 400);
+    document.execCommand('selectAll', false, null);
+    document.execCommand('delete', false, null);
+    await sleep(200 + Math.random() * 300);
+
+    const chunks = String(promptText).match(/[\s\S]{1,24}/g) || [];
+    for (const chunk of chunks) {
+      document.execCommand('insertText', false, chunk);
+      await sleep(18 + Math.random() * 40);
+    }
+    await sleep(600 + Math.random() * 700);
+
+    const before = document.body.innerText.length;
+
+    const send = document.querySelector(
+      'button[aria-label*="Enviar"], button[aria-label*="Send"], button.send-button'
+    );
+    if (send) send.click();
+    else {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true })
+      );
+    }
+
+    await sleep(3000);
+    let lastLen = -1;
+    let stableSince = 0;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 200000) {
+      await sleep(2000);
+      const len = document.body.innerText.length;
+      const busy = document.querySelector('button[aria-label*="Parar"], button[aria-label*="Stop"]');
+      if (len !== lastLen) {
+        lastLen = len;
+        stableSince = Date.now();
+      } else if (!busy && len > before && Date.now() - stableSince > 5000) {
+        break;
+      }
+    }
+
+    let answer = '';
+    const containers = document.querySelectorAll(
+      'message-content, model-response, .model-response-text, .markdown'
+    );
+    if (containers.length) {
+      answer = (containers[containers.length - 1].innerText || '').trim();
+    }
+    if (!answer) answer = document.body.innerText.slice(before).trim();
+
+    return {
+      ok: true,
+      data: {
+        answer: answer.slice(0, 12000),
+        url: location.href,
+        pageLength: document.body.innerText.length,
+        attachments: files.length
+      }
+    };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
 // Executada DENTRO da página do Gemini.
 async function geminiAskInPage(promptText) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -264,6 +426,15 @@ async function geminiAskInPage(promptText) {
       }
       return null;
     };
+
+    // começa uma conversa nova para não acumular contexto (respostas mais rápidas)
+    const newChat = document.querySelector(
+      '[aria-label*="New chat"], [aria-label*="Nova conversa"], [aria-label*="Novo chat"]'
+    );
+    if (newChat) {
+      newChat.click();
+      await sleep(1800 + Math.random() * 1200);
+    }
 
     const input = await waitFor(() =>
       document.querySelector('rich-textarea div[contenteditable="true"], div[contenteditable="true"]')
@@ -279,10 +450,11 @@ async function geminiAskInPage(promptText) {
     document.execCommand('delete', false, null);
     await sleep(200 + Math.random() * 300);
 
-    // digitação humanizada: caractere por caractere, com variação
-    for (const ch of promptText) {
-      document.execCommand('insertText', false, ch);
-      await sleep(20 + Math.random() * 55);
+    // digitação humanizada em blocos curtos (rápido, mas não instantâneo)
+    const chunks = String(promptText).match(/[\s\S]{1,24}/g) || [];
+    for (const chunk of chunks) {
+      document.execCommand('insertText', false, chunk);
+      await sleep(20 + Math.random() * 45);
     }
     await sleep(500 + Math.random() * 700);
 
@@ -302,7 +474,7 @@ async function geminiAskInPage(promptText) {
     let lastLen = -1;
     let stableSince = 0;
     const t0 = Date.now();
-    while (Date.now() - t0 < 180000) {
+    while (Date.now() - t0 < 150000) {
       await sleep(1500);
       const len = document.body.innerText.length;
       const busy = document.querySelector('button[aria-label*="Parar"], button[aria-label*="Stop"]');

@@ -35,6 +35,72 @@
       </span>
     </header>
 
+    <!-- ===== PRODUÇÃO POR PLATAFORMA ===== -->
+    <div class="grid grid-cols-3 gap-2 bg-card p-1.5 rounded-2xl border border-border">
+      <button id="platTiktok" type="button" onclick="switchPlatform('tiktok')" class="py-2.5 px-2 rounded-xl text-xs font-semibold bg-white text-zinc-950 transition">
+        TikTok
+      </button>
+      <button type="button" disabled class="py-2.5 px-2 rounded-xl text-xs font-semibold text-zinc-500 opacity-60">
+        YouTube<small class="block text-[9px] font-normal">em breve</small>
+      </button>
+      <button type="button" disabled class="py-2.5 px-2 rounded-xl text-xs font-semibold text-zinc-500 opacity-60">
+        Outros<small class="block text-[9px] font-normal">em breve</small>
+      </button>
+    </div>
+
+    <section id="panelTikTok" class="space-y-4">
+      <!-- Passo 1: referência + estilo -->
+      <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-orange-400">1 · Referência e estilo</h2>
+          <span id="tkDurationLabel" class="text-[11px] text-zinc-400">60s · 9:16</span>
+        </div>
+
+        <input id="tkLink" type="url" placeholder="Cole o link do YouTube de referência"
+          class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
+
+        <div>
+          <label class="block text-[11px] text-zinc-400 mb-1">Imagens de estilo (até 6) — personagens e cenário</label>
+          <div id="tkImageGrid" class="grid grid-cols-3 gap-2"></div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] text-zinc-400">Duração:</span>
+          <div id="tkDurations" class="flex gap-1.5"></div>
+        </div>
+
+        <button type="button" onclick="tkAnalyze()" id="tkAnalyzeBtn"
+          class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
+          Analisar referência
+        </button>
+        <p id="tkStatus" class="text-[11px] text-zinc-400"></p>
+      </div>
+
+      <!-- Passo 2: ideias -->
+      <div id="tkIdeasBox" class="hidden bg-card border border-orange-500/30 rounded-2xl p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-orange-400">2 · Escolha a história</h2>
+          <span class="text-[11px] text-zinc-500">3 ideias do Diretor</span>
+        </div>
+        <div id="tkIdeasList" class="space-y-2"></div>
+      </div>
+
+      <!-- Passo 3: roteiro e prompts -->
+      <div id="tkScriptBox" class="hidden bg-card border border-border rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-orange-400">3 · Roteiro e prompts</h2>
+          <span id="tkSceneCount" class="text-[11px] text-zinc-400"></span>
+        </div>
+        <div id="tkCharacterSheet" class="text-[11px] text-zinc-300 bg-bg border border-border rounded-xl p-3 space-y-1"></div>
+        <textarea id="tkScript" rows="12"
+          class="w-full bg-bg border border-border rounded-xl p-3 text-[11px] text-zinc-200 focus:outline-none focus:border-orange-500"></textarea>
+        <button type="button" onclick="tkProduce()"
+          class="w-full py-3 rounded-xl bg-zinc-800 border border-border text-xs font-bold text-zinc-300">
+          Próxima fase: animar no Flow
+        </button>
+      </div>
+    </section>
+
     <!-- Estilo / Nicho Universal -->
     <div class="bg-card border border-border rounded-2xl p-4 space-y-2">
       <label class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -768,6 +834,259 @@
         `;
       }).join('');
     }
+  </script>
+
+  <script>
+    // ===== Diretor TikTok: upload de estilo -> análise -> ideias -> roteiro =====
+    const TK_API = 'http://127.0.0.1:8765';
+    const TK_SLOTS = 6;
+    const tkImages = new Array(TK_SLOTS).fill(null);
+    let tkProject = null;
+    let tkDuration = 60;
+
+    function tkEsc(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function tkSetStatus(msg, kind) {
+      const el = document.getElementById('tkStatus');
+      el.textContent = msg || '';
+      el.className = 'text-[11px] ' + (kind === 'erro' ? 'text-red-400' : kind === 'ok' ? 'text-emerald-400' : 'text-zinc-400');
+    }
+
+    window.switchPlatform = function (platform) {
+      // por enquanto só TikTok; as outras abas ficam desabilitadas
+      if (platform !== 'tiktok') return;
+    };
+
+    function tkRenderSlots() {
+      const grid = document.getElementById('tkImageGrid');
+      grid.innerHTML = Array.from({ length: TK_SLOTS }, (_, i) => {
+        const has = Boolean(tkImages[i]);
+        return `
+          <label class="relative aspect-[9/16] rounded-xl border border-dashed ${has ? 'border-orange-500/60' : 'border-border'} bg-bg overflow-hidden flex items-center justify-center cursor-pointer hover:border-orange-500/60">
+            <input type="file" accept="image/*" class="hidden" onchange="tkPickImage(${i}, this)" />
+            ${has
+              ? `<img src="${tkImages[i].dataUrl}" class="absolute inset-0 w-full h-full object-cover" />`
+              : `<span class="text-[10px] text-zinc-500 text-center px-1">+ imagem ${i + 1}</span>`}
+            ${has
+              ? `<button type="button" onclick="tkRemoveImage(${i}, event)" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white text-[11px] leading-none">×</button>`
+              : ''}
+          </label>
+        `;
+      }).join('');
+    }
+
+    function tkRenderDurations() {
+      const box = document.getElementById('tkDurations');
+      box.innerHTML = [30, 60, 90].map((d) => `
+        <button type="button" onclick="tkSetDuration(${d})"
+          class="px-3 py-1.5 rounded-lg text-[11px] font-semibold border ${d === tkDuration
+            ? 'bg-orange-600 border-orange-500 text-white'
+            : 'bg-bg border-border text-zinc-300'}">${d}s</button>
+      `).join('');
+      document.getElementById('tkDurationLabel').textContent = `${tkDuration}s · 9:16`;
+    }
+
+    window.tkSetDuration = function (d) {
+      tkDuration = d;
+      tkRenderDurations();
+    };
+
+    window.tkPickImage = async function (index, input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = dataUrl;
+        });
+        const max = 1024;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const out = canvas.toDataURL('image/jpeg', 0.85);
+        tkImages[index] = {
+          dataUrl: out,
+          b64: out.split(',')[1],
+          mime: 'image/jpeg',
+          name: file.name || `estilo-${index + 1}.jpg`
+        };
+        tkRenderSlots();
+      } catch (e) {
+        tkSetStatus('Não consegui ler a imagem: ' + e.message, 'erro');
+      }
+    };
+
+    window.tkRemoveImage = function (index, event) {
+      event.preventDefault();
+      event.stopPropagation();
+      tkImages[index] = null;
+      tkRenderSlots();
+    };
+
+    async function tkApi(path, options) {
+      let res;
+      try {
+        res = await fetch(TK_API + path, options);
+      } catch {
+        throw new Error('Ponte offline. Rode "npm run bridge" no worker e recarregue esta página.');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    // Consulta o projeto até a etapa assíncrona terminar (evita timeout do navegador).
+    async function tkWaitFor(id, targetStatus, onTick) {
+      const t0 = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const d = await tkApi(`/api/projects/${id}`);
+        const p = d.project;
+        if (p.status === 'erro') throw new Error(p.error || 'A etapa falhou');
+        if (onTick) onTick(p);
+        if (p.status === targetStatus && !d.running) return p;
+        if (!d.running && p.status !== targetStatus) {
+          throw new Error(p.error || 'A etapa terminou sem resultado');
+        }
+        if (Date.now() - t0 > 10 * 60 * 1000) {
+          throw new Error('Tempo esgotado (10 min). Confira a aba do Gemini.');
+        }
+      }
+    }
+
+    window.tkAnalyze = async function () {
+      const link = document.getElementById('tkLink').value.trim();
+      const images = tkImages.filter(Boolean);
+      if (!link && !images.length) {
+        tkSetStatus('Cole um link e/ou envie imagens de estilo.', 'erro');
+        return;
+      }
+
+      const btn = document.getElementById('tkAnalyzeBtn');
+      btn.disabled = true;
+      document.getElementById('tkIdeasBox').classList.add('hidden');
+      document.getElementById('tkScriptBox').classList.add('hidden');
+
+      try {
+        tkSetStatus('Criando projeto...');
+        const created = await tkApi('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            platform: 'tiktok',
+            duration: tkDuration,
+            link,
+            images: images.map(({ b64, mime, name }) => ({ b64, mime, name }))
+          })
+        });
+        tkProject = created.project;
+        const id = tkProject.id;
+
+        tkSetStatus('O Diretor está analisando a referência e o estilo no Gemini... (pode levar 1-2 min)');
+        await tkApi(`/api/projects/${id}/analyze`, { method: 'POST' });
+        tkProject = await tkWaitFor(id, 'analisado');
+
+        tkSetStatus('Gerando 3 ideias de história...');
+        await tkApi(`/api/projects/${id}/ideas`, { method: 'POST' });
+        tkProject = await tkWaitFor(id, 'ideias');
+
+        tkRenderIdeas();
+        tkSetStatus(`Análise pronta: ${tkProject.ideas.length} ideias geradas.`, 'ok');
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    function tkRenderIdeas() {
+      const box = document.getElementById('tkIdeasBox');
+      const list = document.getElementById('tkIdeasList');
+      box.classList.remove('hidden');
+      list.innerHTML = tkProject.ideas.map((idea, i) => `
+        <div class="bg-bg border border-border rounded-xl p-3 space-y-1.5">
+          <div class="flex items-start justify-between gap-2">
+            <p class="font-semibold text-zinc-100 text-xs">${i + 1}. ${tkEsc(idea.titulo)}</p>
+            <button type="button" onclick="tkChooseIdea(${i})"
+              class="shrink-0 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">
+              Escolher
+            </button>
+          </div>
+          <p class="text-[11px] text-orange-300">${tkEsc(idea.gancho)}</p>
+          <p class="text-[11px] text-zinc-400">${tkEsc(idea.premissa)}</p>
+          ${idea.virada ? `<p class="text-[11px] text-zinc-500">Virada: ${tkEsc(idea.virada)}</p>` : ''}
+        </div>
+      `).join('');
+    }
+
+    window.tkChooseIdea = async function (index) {
+      if (!tkProject) return;
+      tkSetStatus('Aprofundando a história e criando os prompts das cenas...');
+      try {
+        const id = tkProject.id;
+        await tkApi(`/api/projects/${id}/expand`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ index })
+        });
+        tkProject = await tkWaitFor(id, 'expandido');
+        tkRenderScript();
+        tkSetStatus('Roteiro e prompts prontos.', 'ok');
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
+    function tkRenderScript() {
+      const script = tkProject.script;
+      const box = document.getElementById('tkScriptBox');
+      box.classList.remove('hidden');
+
+      const chars = script.personagens || [];
+      document.getElementById('tkCharacterSheet').innerHTML = chars.length
+        ? `<p class="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Personagens (fixos)</p>` +
+          chars.map((c) => `<p><strong class="text-zinc-100">${tkEsc(c.nome)}</strong>: ${tkEsc(c.aparenciaFixa || c.aparencia || '')}</p>`).join('')
+        : '<p class="text-zinc-500">Sem ficha de personagem.</p>';
+
+      document.getElementById('tkSceneCount').textContent = `${script.cenas.length} cenas`;
+
+      const lines = [
+        script.titulo,
+        script.descricao,
+        '',
+        ...script.cenas.map((c, i) => [
+          `CENA ${i + 1}`,
+          `Narração: ${c.narracao}`,
+          `Imagem: ${c.imagemPrompt}`,
+          `Vídeo: ${c.videoPrompt}`,
+          ''
+        ].join('\n'))
+      ];
+      document.getElementById('tkScript').value = lines.join('\n');
+    }
+
+    window.tkProduce = function () {
+      tkSetStatus('Próxima fase: animar cada cena no Flow (Veo) e juntar no vídeo final.', 'ok');
+    };
+
+    tkRenderSlots();
+    tkRenderDurations();
   </script>
 </body>
 </html>

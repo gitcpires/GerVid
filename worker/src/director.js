@@ -1,0 +1,497 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { PROJECTS_DIR } from './config.js';
+import { askGemini, askGeminiWithImages } from './analyze.js';
+
+// Diretor: analisa a referência + imagens de estilo, propõe ideias e aprofunda o roteiro.
+// Tudo roda no Gemini da aba do Chrome (conta do usuário), sem custo de API.
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function projectDir(id) {
+  return path.join(PROJECTS_DIR, id);
+}
+
+function projectFile(id) {
+  return path.join(projectDir(id), 'project.json');
+}
+
+function readProject(id) {
+  const file = projectFile(id);
+  if (!fs.existsSync(file)) throw new Error('Projeto não encontrado');
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function writeProject(project) {
+  ensureDir(projectDir(project.id));
+  fs.writeFileSync(projectFile(project.id), JSON.stringify(project, null, 2), 'utf8');
+  return project;
+}
+
+function extractJson(text) {
+  if (!text) return null;
+  const raw = String(text);
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  const slice = raw.slice(start, end + 1);
+
+  const attempts = [
+    slice,
+    slice.replace(/```json|```/g, '').trim(),
+    // Gemini às vezes cola um campo extra sem a vírgula anterior
+    slice.replace(/("\s*)("fingerprint"\s*:)/g, '$1,$2'),
+    // vírgula faltando entre um valor e a próxima chave
+    slice.replace(/(["\]\d])\s*("[\w-]+"\s*:)/g, '$1,$2'),
+    // vírgula sobrando antes de fechar
+    slice.replace(/,\s*([}\]])/g, '$1'),
+    // objetos colados
+    slice.replace(/}\s*{/g, '},{')
+  ];
+
+  for (const candidate of attempts) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // tenta a próxima variação
+    }
+  }
+  return null;
+}
+
+// ---- Parser tolerante de texto rotulado (o Gemini erra JSON com frequência) ----
+function cleanText(t) {
+  return String(t || '')
+    .replace(/```[a-zA-Z]*\s*/g, '')
+    .replace(/```/g, '')
+    .replace(/\r/g, '');
+}
+
+function deaccent(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+}
+
+function splitSections(text, headerRegex) {
+  const parts = cleanText(text).split(headerRegex);
+  const out = [];
+  for (let i = 1; i < parts.length; i += 2) {
+    out.push({ n: parts[i], body: parts[i + 1] || '' });
+  }
+  return out;
+}
+
+// Lê linhas "CHAVE: valor" e junta as continuações na chave atual.
+function parseFields(body, names) {
+  const wanted = names.map(deaccent);
+  const map = {};
+  let current = null;
+  for (const rawLine of String(body).split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = line.match(/^([A-Za-zÀ-ÿ_ ]{2,22})\s*:\s*(.*)$/);
+    const key = m ? deaccent(m[1]) : '';
+    if (m && wanted.includes(key)) {
+      current = key;
+      map[current] = (map[current] ? map[current] + ' ' : '') + m[2].trim();
+    } else if (current) {
+      map[current] = (map[current] ? map[current] + ' ' : '') + line;
+    }
+  }
+  return map;
+}
+
+export function parseIdeas(text) {
+  const sections = splitSections(text, /(?:^|\n)\s*(?:IDEIA|IDEA)\s*(\d+)\s*[:.\-]?\s*/i);
+  const ideas = [];
+  for (const s of sections) {
+    const f = parseFields(s.body, ['TITULO', 'GANCHO', 'PREMISSA', 'VIRADA']);
+    if (!f.TITULO && !f.GANCHO && !f.PREMISSA) continue;
+    ideas.push({
+      titulo: f.TITULO || '',
+      gancho: f.GANCHO || '',
+      premissa: f.PREMISSA || '',
+      virada: f.VIRADA || ''
+    });
+  }
+  return ideas;
+}
+
+export function parseScript(text, fallbackTitle) {
+  const clean = cleanText(text);
+  const firstScene = clean.search(/(?:^|\n)\s*CENA\s*1\b/i);
+  const header = firstScene >= 0 ? clean.slice(0, firstScene) : clean;
+  const scenesPart = firstScene >= 0 ? clean.slice(firstScene) : '';
+
+  const hf = parseFields(header, ['TITULO', 'DESCRICAO', 'TAGS', 'PERSONAGEM']);
+
+  const personagens = [];
+  for (const line of header.split('\n')) {
+    const m = line.match(/^\s*PERSONAGEM\s*:\s*(.+)$/i);
+    if (!m) continue;
+    const val = m[1].trim();
+    const sep = val.includes('|') ? '|' : val.includes(' - ') ? ' - ' : null;
+    if (sep) {
+      const idx = val.indexOf(sep);
+      personagens.push({
+        nome: val.slice(0, idx).trim(),
+        aparenciaFixa: val.slice(idx + sep.length).trim()
+      });
+    } else {
+      personagens.push({ nome: val, aparenciaFixa: '' });
+    }
+  }
+
+  const sections = splitSections(scenesPart, /(?:^|\n)\s*CENA\s*(\d+)\s*[:.\-]?\s*/i);
+  const cenas = [];
+  for (const s of sections) {
+    const f = parseFields(s.body, ['NARRACAO', 'IMAGEM', 'VIDEO']);
+    if (!f.NARRACAO && !f.IMAGEM) continue;
+    cenas.push({
+      narracao: f.NARRACAO || '',
+      imagemPrompt: f.IMAGEM || '',
+      videoPrompt: f.VIDEO || ''
+    });
+  }
+
+  return {
+    titulo: hf.TITULO || fallbackTitle || '',
+    descricao: hf.DESCRICAO || '',
+    tags: (hf.TAGS || '')
+      .split(/[,;]/)
+      .map((t) => t.trim())
+      .filter(Boolean),
+    personagens,
+    cenas
+  };
+}
+
+function newId() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `${stamp}-${rand}`;
+}
+
+const EXT_BY_MIME = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp'
+};
+
+// Cria o projeto, salva as imagens de estilo (até 6) e devolve o registro.
+export function createProject({ platform = 'tiktok', duration = 60, link = '', images = [] }) {
+  const id = newId();
+  const dir = ensureDir(projectDir(id));
+  const styleDir = ensureDir(path.join(dir, 'style'));
+
+  const saved = [];
+  for (let i = 0; i < Math.min(images.length, 6); i++) {
+    const img = images[i];
+    if (!img?.b64) continue;
+    const ext = EXT_BY_MIME[img.mime] || 'jpg';
+    const name = `${String(i + 1).padStart(2, '0')}.${ext}`;
+    fs.writeFileSync(path.join(styleDir, name), Buffer.from(img.b64, 'base64'));
+    saved.push(`style/${name}`);
+  }
+
+  const project = {
+    id,
+    createdAt: new Date().toISOString(),
+    platform,
+    duration: Number(duration) || 60,
+    link: String(link || '').trim(),
+    styleImages: saved,
+    status: 'novo',
+    analysis: null,
+    ideas: [],
+    chosenIdea: null,
+    script: null,
+    error: null
+  };
+  return writeProject(project);
+}
+
+export function getProject(id) {
+  return readProject(id);
+}
+
+// Marca um erro no projeto (usado pela API quando uma etapa assíncrona falha).
+export function markProjectError(id, message) {
+  try {
+    const project = readProject(id);
+    project.status = 'erro';
+    project.error = String(message || 'erro desconhecido');
+    writeProject(project);
+  } catch {
+    // projeto pode ter sido removido
+  }
+}
+
+export function listProjects() {
+  if (!fs.existsSync(PROJECTS_DIR)) return [];
+  return fs
+    .readdirSync(PROJECTS_DIR, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      try {
+        const p = readProject(d.name);
+        return {
+          id: p.id,
+          createdAt: p.createdAt,
+          platform: p.platform,
+          duration: p.duration,
+          status: p.status,
+          link: p.link,
+          title: p.script?.titulo || p.ideas?.[p.chosenIdea]?.titulo || ''
+        };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+function loadStyleImages(project) {
+  return project.styleImages.map((rel, i) => {
+    const abs = path.join(projectDir(project.id), rel);
+    const buf = fs.readFileSync(abs);
+    const ext = path.extname(abs).slice(1).toLowerCase();
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    return { b64: buf.toString('base64'), mime, name: `estilo-${i + 1}.${ext}` };
+  });
+}
+
+const ANALYSIS_SCHEMA = `{
+  "estiloVisual": "descrição detalhada do visual (textura, traço, realismo, câmera, luz)",
+  "paleta": ["cores principais"],
+  "iluminacao": "...",
+  "personagens": [
+    { "nome": "...", "aparencia": "...", "roupa": "...", "caracteristicasFixas": "o que NUNCA pode mudar entre cenas" }
+  ],
+  "cenario": "...",
+  "tom": "...",
+  "ritmo": "...",
+  "gancho": "como prender nos primeiros 2 segundos",
+  "regrasConsistencia": ["regras para manter o mesmo personagem/cenário em todos os cortes"],
+  "evitar": "o que não fazer para não copiar o vídeo original"
+}`;
+
+// Resumo compacto da análise: evita prompts gigantes e respostas lentas.
+function analysisSummary(a) {
+  if (!a) return '';
+  return [
+    `Estilo visual: ${a.estiloVisual || ''}`,
+    `Paleta: ${(a.paleta || []).join(', ')}`,
+    `Iluminação: ${a.iluminacao || ''}`,
+    `Personagens: ${(a.personagens || [])
+      .map((p) => `${p.nome} (${p.aparencia}; roupa: ${p.roupa}; fixo: ${p.caracteristicasFixas})`)
+      .join(' | ')}`,
+    `Cenário: ${a.cenario || ''}`,
+    `Tom: ${a.tom || ''}`,
+    `Ritmo: ${a.ritmo || ''}`,
+    `Gancho: ${a.gancho || ''}`,
+    `Regras de consistência: ${(a.regrasConsistencia || []).join('; ')}`,
+    `Evitar: ${a.evitar || ''}`
+  ].join('\n');
+}
+
+// Analisa o vídeo de referência + as imagens de estilo enviadas.
+export async function analyzeProject(id) {
+  const project = readProject(id);
+  if (!project.link && !project.styleImages.length) {
+    throw new Error('Envie um link de referência e/ou imagens de estilo');
+  }
+
+  const prompt = [
+    'Você é um diretor de vídeos virais para TikTok e YouTube.',
+    project.link ? `Analise este vídeo de referência (assista ao conteúdo): ${project.link}` : '',
+    project.styleImages.length
+      ? 'As imagens anexadas definem o ESTILO VISUAL que o vídeo deve ter: personagens, cenário, paleta, textura e iluminação. Descreva-as com precisão para que o estilo possa ser reproduzido em novas cenas.'
+      : 'Não há imagens de estilo; deduza o visual a partir da referência.',
+    `O vídeo final terá ${project.duration} segundos, formato vertical 9:16, narração em português do Brasil.`,
+    'Extraia o que for necessário para reproduzir o estilo SEM copiar a história original.',
+    'Responda SOMENTE com JSON válido (sem markdown), neste formato:',
+    ANALYSIS_SCHEMA
+  ]
+    .filter(Boolean)
+    .join('\n');
+  let answer;
+  if (project.styleImages.length) {
+    answer = await askGeminiWithImages(prompt, loadStyleImages(project), { timeoutSec: 600 });
+  } else {
+    answer = await askGemini(prompt, { timeoutSec: 600 });
+  }
+
+  const parsed = extractJson(answer);
+  if (!parsed) {
+    project.status = 'erro';
+    project.error = 'O Gemini não devolveu JSON válido na análise';
+    project.analysisRaw = String(answer || '').slice(0, 4000);
+    writeProject(project);
+    throw new Error(project.error);
+  }
+
+  project.analysis = parsed;
+  project.analysisRaw = String(answer || '').slice(0, 4000);
+  project.status = 'analisado';
+  project.error = null;
+  writeProject(project);
+  return project;
+}
+
+// Propõe 3 ideias originais de vídeo a partir da análise.
+export async function suggestIdeas(id) {
+  const project = readProject(id);
+  if (!project.analysis) throw new Error('Analise a referência antes de pedir ideias');
+
+  const prompt = [
+    'Você é um roteirista de canais dark virais.',
+    `Com base nesta análise de estilo e referência, proponha EXATAMENTE 3 ideias ORIGINAIS de vídeo de ${project.duration} segundos para TikTok (9:16, narração em português do Brasil).`,
+    'As histórias devem ser novas (não copie a do vídeo de referência), mas usar o mesmo tipo de gancho, tom e universo visual.',
+    'Cada ideia precisa de um gancho forte para os primeiros 2 segundos.',
+    'Análise:',
+    analysisSummary(project.analysis),
+    'NÃO use JSON e NÃO use markdown. Responda APENAS no formato abaixo, com os 3 blocos (IDEIA 1, IDEIA 2, IDEIA 3):',
+    'IDEIA 1',
+    'TITULO: (máximo 10 palavras)',
+    'GANCHO: (uma frase de efeito para os 2 primeiros segundos)',
+    'PREMISSA: (2 a 3 frases contando a história)',
+    'VIRADA: (a revelação final)',
+    '',
+    'IDEIA 2',
+    'TITULO: ...',
+    'GANCHO: ...',
+    'PREMISSA: ...',
+    'VIRADA: ...',
+    '',
+    'IDEIA 3',
+    'TITULO: ...',
+    'GANCHO: ...',
+    'PREMISSA: ...',
+    'VIRADA: ...',
+    '',
+    'Não escreva nada antes de "IDEIA 1" nem depois da última VIRADA.'
+  ].join('\n');
+
+  const answer = await askGemini(prompt, { timeoutSec: 600 });
+  project.ideasRaw = String(answer || '').slice(0, 6000);
+
+  let ideas = parseIdeas(answer);
+  if (ideas.length < 1) {
+    const parsed = extractJson(answer);
+    if (Array.isArray(parsed?.ideas)) ideas = parsed.ideas;
+  }
+  ideas = ideas
+    .filter((it) => it && (it.titulo || it.premissa))
+    .slice(0, 3)
+    .map((it) => ({
+      titulo: String(it.titulo || '').trim(),
+      gancho: String(it.gancho || '').trim(),
+      premissa: String(it.premissa || '').trim(),
+      virada: String(it.virada || '').trim()
+    }));
+
+  if (ideas.length < 1) {
+    project.status = 'erro';
+    project.error = 'O Gemini não devolveu ideias válidas';
+    writeProject(project);
+    throw new Error(project.error);
+  }
+  project.ideas = ideas;
+  project.status = 'ideias';
+  project.error = null;
+  writeProject(project);
+  return project;
+}
+
+// Aprofunda a ideia escolhida em roteiro cena a cena (com prompts de imagem e de vídeo).
+export async function expandIdea(id, index) {
+  const project = readProject(id);
+  const idea = project.ideas[Number(index)];
+  if (!idea) throw new Error('Ideia inválida');
+
+  const sceneCount = Math.max(4, Math.round(project.duration / 5));
+  const words = Math.round(project.duration * 2.4);
+
+  const prompt = [
+    'Você é um diretor de vídeos virais para TikTok.',
+    `Aprofunde esta ideia em um roteiro completo de ${project.duration} segundos (${sceneCount} cenas de 4 a 6 segundos).`,
+    `Ideia escolhida: ${JSON.stringify(idea)}`,
+    'Análise de estilo (use como regra fixa):',
+    analysisSummary(project.analysis),
+    'Regras:',
+    `- Exatamente ${sceneCount} cenas.`,
+    `- Narração total de aproximadamente ${words} palavras (10 a 18 palavras por cena), em português do Brasil, tom de mistério/suspense.`,
+    '- Mantenha EXATAMENTE o mesmo personagem (aparência, roupa, idade) e o mesmo cenário em todas as cenas.',
+    '- IMAGEM é o prompt do primeiro quadro, em INGLÊS, cinematográfico e coerente com o estilo.',
+    '- VIDEO é o prompt do movimento de câmera e da ação, em INGLÊS, para animar esse primeiro quadro em 5 segundos no Veo/Flow.',
+    '- A história precisa de gancho nos primeiros 2 segundos, escalada e virada final.',
+    'NÃO use JSON e NÃO use markdown. Responda APENAS no formato abaixo:',
+    'TITULO: ...',
+    'DESCRICAO: ...',
+    'TAGS: tag1, tag2, tag3',
+    'PERSONAGEM: Nome | aparência física fixa completa (idade, rosto, cabelo, roupa)',
+    '',
+    'CENA 1',
+    'NARRACAO: ...',
+    'IMAGEM: ...',
+    'VIDEO: ...',
+    '',
+    'CENA 2',
+    'NARRACAO: ...',
+    'IMAGEM: ...',
+    'VIDEO: ...',
+    '',
+    `(siga até CENA ${sceneCount})`,
+    'Não escreva nada fora desse formato.'
+  ].join('\n');
+
+  const answer = await askGemini(prompt, { timeoutSec: 600 });
+  project.scriptRaw = String(answer || '').slice(0, 12000);
+
+  let script = parseScript(answer, idea.titulo);
+  if (!script.cenas.length) {
+    const parsed = extractJson(answer);
+    if (Array.isArray(parsed?.cenas) && parsed.cenas.length) {
+      script = {
+        titulo: String(parsed.titulo || idea.titulo || '').trim(),
+        descricao: String(parsed.descricao || '').trim(),
+        tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
+        personagens: Array.isArray(parsed.personagens) ? parsed.personagens : [],
+        cenas: parsed.cenas.map((c) => ({
+          narracao: String(c.narracao || '').trim(),
+          imagemPrompt: String(c.imagemPrompt || '').trim(),
+          videoPrompt: String(c.videoPrompt || '').trim()
+        }))
+      };
+    }
+  }
+
+  if (!script.cenas.length) {
+    project.status = 'erro';
+    project.error = 'O Gemini não devolveu um roteiro válido';
+    writeProject(project);
+    throw new Error(project.error);
+  }
+
+  project.script = {
+    titulo: script.titulo || idea.titulo,
+    descricao: script.descricao,
+    tags: script.tags,
+    personagens: script.personagens,
+    cenas: script.cenas
+  };
+  project.chosenIdea = Number(index);
+  project.status = 'expandido';
+  project.error = null;
+  writeProject(project);
+  return project;
+}
