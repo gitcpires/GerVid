@@ -1,37 +1,102 @@
 # GerVid Worker
 
-Worker local que transforma um tema em um vídeo narrado (formato de canal dark),
-usando apenas ferramentas gratuitas:
+Worker local que transforma um tema (ou um vídeo de referência do YouTube) em um
+vídeo narrado no formato de canal dark, com legendas karaokê e cortes dinâmicos.
 
-| Etapa | Ferramenta |
-|---|---|
-| Roteiro | Gemini (free tier, se `GEMINI_API_KEY`) ou Pollinations (sem chave) |
-| Imagens | Pollinations (sem chave) |
-| Narração + legendas | edge-tts (Microsoft) |
-| Montagem | ffmpeg |
+## Como funciona
+
+```
+[link do YouTube]  --(extensão no Chrome, sua conta)-->  análise de estilo no Gemini
+                                                              |
+[tema/roteiro] ----------------------------------------> roteiro original
+                                                              |
+                                     imagens por cena (Gemini / Nano Banana)
+                                                              |
+                                     narração + legendas (edge-tts)
+                                                              |
+                                     montagem com cortes (ffmpeg)
+                                                              |
+                                                          video.mp4
+```
+
+| Etapa | Ferramenta | Custo |
+|---|---|---|
+| Análise de referência | Gemini (aba do Chrome via extensão) | usa seu plano |
+| Roteiro | Pollinations (ou Gemini com chave) | grátis |
+| Imagens | Gemini / Nano Banana (via extensão) ou Pollinations | usa seu plano / grátis |
+| Narração + legendas | edge-tts (Microsoft) | grátis |
+| Montagem | ffmpeg | grátis |
 
 ## Requisitos
 
 - Node.js 20+
-- Python 3 com `edge-tts` (`python -m pip install edge-tts`)
+- Python 3 com `edge-tts`: `python -m pip install edge-tts`
 - ffmpeg no PATH
+- Chrome com a extensão `worker/extension` carregada (para análise e imagens)
+
+## Preparar a extensão (uma vez)
+
+1. `npm run bridge` (deixe rodando)
+2. Chrome → `chrome://extensions` → Modo do desenvolvedor → Carregar sem compactação
+3. Selecione a pasta `worker/extension`
+4. Esteja logado no Gemini em uma aba normal do Chrome
+
+> Se a ponte mostrar `activeVersions` com mais de uma versão, remova a extensão
+> duplicada no Chrome e recarregue a correta.
 
 ## Uso
 
 ```bash
-node src/cli.js --topic "o farol abandonado da ilha" --scenes 8
+# vídeo simples a partir de um tema
+node src/cli.js --topic "o farol abandonado da ilha" --scenes 6
+
+# a partir de um vídeo de referência do YouTube (analisa e cria história nova)
+node src/cli.js --yt "https://www.youtube.com/watch?v=XXXX" --scenes 6
+
+# forçar imagens do Gemini
+GERVID_IMAGE_PROVIDER=gemini node src/cli.js --topic "..." --scenes 6
 ```
 
 Opções:
 
 | Opção | Descrição |
 |---|---|
-| `--topic` | tema/história do vídeo (obrigatório) |
+| `--topic` | tema/história do vídeo |
+| `--yt` | link do YouTube para analisar como referência |
 | `--scenes` | número de cenas (padrão: 8) |
-| `--style` | estilo visual extra para as imagens |
-| `--reference` | referência de estrutura (ex: link/descrição de vídeo) |
+| `--style` | estilo visual extra |
+| `--reference` | referência de estrutura em texto |
 | `--lang` | idioma da narração (padrão: Português) |
 | `--name` | nome curto da pasta de saída |
 
-O resultado fica em `worker/output/<data>-<nome>/video.mp4`, junto com o
-`script.json` (roteiro completo), imagens, áudios e legendas de cada cena.
+Saída em `worker/output/<data>-<nome>/`:
+`video.mp4`, `script.json`, imagens, áudios, legendas `.ass` e (se houver `--yt`) `reference.json`.
+
+## Configuração (.env)
+
+Copie `.env.example` para `.env`. Principais variáveis:
+
+| Variável | Efeito |
+|---|---|
+| `GERVID_IMAGE_PROVIDER` | `auto` (padrão), `gemini` ou `pollinations` |
+| `GERVID_CUT_SECONDS` | duração de cada corte em segundos (padrão `1.8`) |
+| `GERVID_VOICE` / `GERVID_RATE` | voz e velocidade do edge-tts |
+| `POLLINATIONS_TOKEN` | token grátis para imagens sem limite |
+| `GEMINI_API_KEY` | usa a API oficial para o roteiro |
+
+## Comandos da ponte
+
+```bash
+npm run bridge                       # inicia a ponte (127.0.0.1:8765)
+npm run ask -- gemini_ask --prompt "..." --timeout 300
+npm run ask -- gemini_read --timeout 60
+npm run ask -- gemini_image --prompt "..." --timeout 240
+```
+
+## Limites conhecidos
+
+- A análise e as imagens dependem do Chrome aberto e logado; se a aba não estiver
+  disponível, o worker cai para o Pollinations (imagens) ou falha (análise).
+- Geração de vídeo animado por IA (personagens em movimento) não é feita aqui:
+  este pipeline monta imagem + movimento de câmera + narração + legenda.
+- Uso automatizado da interface do Gemini deve respeitar os termos do Google.
