@@ -1,0 +1,12 @@
+{
+  "name": "gervid-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Worker local do GerVid: transforma um tema em vídeo narrado com legendas, pronto para o canal dark.",
+  "scripts": {
+    "make": "node src/cli.js",
+    "bridge": "node src/bridge/server.js",
+    "ask": "node src/bridge/cli.js"
+  }
+}

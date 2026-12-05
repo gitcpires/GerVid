@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "GerVid Bridge",
+  "version": "0.1.0",
+  "description": "Ponte local do worker GerVid com o seu Chrome (Gemini, YouTube) de forma humanizada.",
+  "permissions": ["tabs", "scripting", "alarms", "storage"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "https://www.youtube.com/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "GerVid Bridge"
+  }
+}
