@@ -6,7 +6,8 @@ import { analyzeReference, styleToPrompt } from './analyze.js';
 import { generateScript } from './text.js';
 import { generateImage } from './images.js';
 import { generateVoice } from './voice.js';
-import { concatScenes, renderScene } from './video.js';
+import { concatScenes, renderScene, probeDuration } from './video.js';
+import { addMusic, generateDarkMusic } from './music.js';
 
 export async function runPipeline({
   topic,
@@ -15,7 +16,9 @@ export async function runPipeline({
   style = '',
   reference = '',
   ytLink = '',
-  outName = ''
+  outName = '',
+  music = true,
+  musicVolume = 0.12
 }) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const dir = path.join(OUTPUT_DIR, `${stamp}-${slugify(outName || topic)}`);
@@ -62,8 +65,24 @@ export async function runPipeline({
   }
 
   console.log('[5/5] Concatenando cenas...');
-  const finalPath = path.join(dir, 'video.mp4');
-  await concatScenes(sceneFiles, finalPath);
+  const silentPath = path.join(dir, 'video-sem-musica.mp4');
+  await concatScenes(sceneFiles, silentPath);
+
+  let finalPath = silentPath;
+  if (music) {
+    const duration = await probeDuration(silentPath);
+    const track = path.join(dir, 'trilha.mp3');
+    console.log('[5/5] Gerando trilha sombria...');
+    await generateDarkMusic(track, duration);
+
+    finalPath = path.join(dir, 'video.mp4');
+    console.log('[5/5] Mixando trilha...');
+    await addMusic(silentPath, track, finalPath, { volume: musicVolume });
+    fs.rmSync(silentPath, { force: true });
+  } else {
+    finalPath = path.join(dir, 'video.mp4');
+    fs.renameSync(silentPath, finalPath);
+  }
 
   return { dir, finalPath, script };
 }
