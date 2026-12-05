@@ -1,16 +1,16 @@
 import fs from 'node:fs';
 import { IMAGES, VIDEO } from './config.js';
 import { execFileP, retry } from './util.js';
-import { bridgeAvailable, generateImageViaGemini } from './analyze.js';
+import { bridgeAvailable, generateImageViaGemini, generateImageViaGeminiRefs } from './analyze.js';
 
 const STYLE_SUFFIX =
   'cinematic, dramatic lighting, highly detailed, dark atmospheric digital painting, 35mm film look, no text, no watermark';
 
-async function makePlaceholder(filePath, label) {
+async function makePlaceholder(filePath, label, width = VIDEO.width, height = VIDEO.height) {
   console.warn(`[imagens] usando imagem reserva para: ${label}`);
   await execFileP('ffmpeg', [
     '-y', '-f', 'lavfi',
-    '-i', `gradients=s=${VIDEO.width}x${VIDEO.height}:c0=0x050508:c1=0x1a1005:x0=960:y0=540:x1=1920:y1=1080`,
+    '-i', `gradients=s=${width}x${height}:c0=0x050508:c1=0x1a1005:x0=0:y0=0:x1=${width}:y1=${height}`,
     '-frames:v', '1',
     filePath
   ]);
@@ -22,11 +22,11 @@ async function viaGemini(prompt, filePath) {
   fs.writeFileSync(filePath, buffer);
 }
 
-async function viaPollinations(prompt, filePath, seed) {
+async function viaPollinations(prompt, filePath, seed, width = VIDEO.width, height = VIDEO.height) {
   const full = `${prompt}, ${STYLE_SUFFIX}`;
   const url =
     `https://image.pollinations.ai/prompt/${encodeURIComponent(full)}` +
-    `?width=${VIDEO.width}&height=${VIDEO.height}&nologo=true&seed=${seed}&model=flux`;
+    `?width=${width}&height=${height}&nologo=true&seed=${seed}&model=flux`;
 
   const headers = IMAGES.pollinationsToken
     ? { Authorization: `Bearer ${IMAGES.pollinationsToken}` }
@@ -44,7 +44,7 @@ async function viaPollinations(prompt, filePath, seed) {
   );
 }
 
-export async function generateImage(prompt, filePath, seed = 42) {
+export async function generateImage(prompt, filePath, seed = 42, { width = VIDEO.width, height = VIDEO.height } = {}) {
   const provider = IMAGES.provider;
 
   if (provider === 'gemini' || (provider === 'auto' && (await bridgeAvailable()))) {
@@ -57,10 +57,30 @@ export async function generateImage(prompt, filePath, seed = 42) {
   }
 
   try {
-    await viaPollinations(prompt, filePath, seed);
+    await viaPollinations(prompt, filePath, seed, width, height);
     return;
   } catch (err) {
     if (!IMAGES.allowPlaceholder) throw err;
-    await makePlaceholder(filePath, prompt.slice(0, 60));
+    await makePlaceholder(filePath, prompt.slice(0, 60), width, height);
   }
+}
+
+// Gera a imagem da cena usando as imagens de estilo como referência (consistência).
+export async function generateImageWithRefs(prompt, refs, filePath, { width = VIDEO.width, height = VIDEO.height, seed = 42 } = {}) {
+  const vertical = height > width;
+  const orientation = vertical ? 'vertical 9:16 composition, ' : '';
+  const full = `${orientation}${prompt}, ${STYLE_SUFFIX}`;
+
+  if ((refs?.length || 0) > 0 && (await bridgeAvailable())) {
+    try {
+      const { buffer } = await generateImageViaGeminiRefs(full, refs);
+      if (buffer.length < 5000) throw new Error('imagem do Gemini muito pequena');
+      fs.writeFileSync(filePath, buffer);
+      return;
+    } catch (err) {
+      console.warn(`[imagens] referência falhou (${err.message}); tentando sem referência...`);
+    }
+  }
+
+  await generateImage(prompt, filePath, seed, { width, height });
 }

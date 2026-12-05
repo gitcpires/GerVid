@@ -58,6 +58,12 @@ async function execute(job) {
   if (job.type === 'gemini_image') {
     return geminiImageInPage(String(job.payload?.prompt || ''));
   }
+  if (job.type === 'gemini_image_ref') {
+    return geminiImageRefInPage(
+      String(job.payload?.prompt || ''),
+      Array.isArray(job.payload?.images) ? job.payload.images : []
+    );
+  }
   if (job.type === 'gemini_read') {
     return geminiReadInPage();
   }
@@ -201,6 +207,107 @@ async function geminiAskImagesInPage(promptText, images) {
     const sent = await sendPrompt(promptText);
     if (sent.ok) sent.data.attachments = files.length;
     return sent;
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+async function geminiImageRefInPage(promptText, images) {
+  const waitFor = waitForFactory();
+  try {
+    if (!promptText) return { ok: false, error: 'prompt vazio' };
+    await startNewChat();
+
+    const input = await waitFor(() =>
+      document.querySelector('rich-textarea div[contenteditable="true"], div[contenteditable="true"]')
+    );
+    if (!input) return { ok: false, error: 'campo de mensagem do Gemini não encontrado' };
+
+    // anexa as imagens de referência
+    const files = (images || []).map((img, i) => {
+      const bin = atob(img.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      return new File([bytes], img.name || `ref${i + 1}.jpg`, { type: img.mime || 'image/jpeg' });
+    });
+
+    if (files.length) {
+      const dt = new DataTransfer();
+      for (const f of files) dt.items.add(f);
+      const fileInput = document.querySelector('input[type="file"]');
+      if (fileInput) {
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        input.focus();
+        await sleep(300);
+        input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }
+      const beforeImgs = document.querySelectorAll('img').length;
+      await waitFor(() => document.querySelectorAll('img').length > beforeImgs, 30000);
+      await sleep(2000 + files.length * 800);
+    }
+
+    // marca as imagens já presentes (inclui as referências anexadas)
+    const beforeSrcs = new Set([...document.querySelectorAll('img')].map((i) => i.src).filter(Boolean));
+
+    input.scrollIntoView({ block: 'center' });
+    input.focus();
+    await sleep(400 + Math.random() * 500);
+    document.execCommand('selectAll', false, null);
+    document.execCommand('delete', false, null);
+    await sleep(150 + Math.random() * 250);
+
+    const chunks = String(promptText).match(/[\s\S]{1,24}/g) || [];
+    for (const chunk of chunks) {
+      document.execCommand('insertText', false, chunk);
+      await sleep(16 + Math.random() * 34);
+    }
+    await sleep(500 + Math.random() * 600);
+
+    const send = document.querySelector(
+      'button[aria-label*="Enviar"], button[aria-label*="Send"], button.send-button'
+    );
+    if (send) send.click();
+    else {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true })
+      );
+    }
+
+    // espera a imagem gerada (ignora miniaturas das referências, que são pequenas)
+    let img = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 210000) {
+      await sleep(1500);
+      const imgs = [...document.querySelectorAll('img')].filter(
+        (i) => i.src && !beforeSrcs.has(i.src) && i.naturalWidth >= 400
+      );
+      if (imgs.length) {
+        img = imgs[imgs.length - 1];
+        if (img.complete && img.naturalWidth > 0) break;
+      }
+    }
+    if (!img) return { ok: false, error: 'nenhuma imagem gerada (o Gemini pode ter recusado)' };
+
+    const src = img.src;
+    try {
+      const r = await fetch(src, { credentials: 'include' });
+      if (r.ok) {
+        const buf = new Uint8Array(await r.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode(...buf.subarray(i, i + 32768));
+        return { ok: true, data: { mime: r.headers.get('content-type') || 'image/png', base64: btoa(bin), src } };
+      }
+    } catch {
+      // segue para o canvas
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    return { ok: true, data: { mime: 'image/png', dataUrl: canvas.toDataURL('image/png'), src } };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }

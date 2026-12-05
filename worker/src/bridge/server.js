@@ -1,4 +1,5 @@
 import http from 'node:http';
+import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
   analyzeProject,
@@ -9,6 +10,7 @@ import {
   markProjectError,
   suggestIdeas
 } from '../director.js';
+import { produceProject } from '../produce.js';
 
 const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
 const jobs = new Map();
@@ -163,6 +165,35 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- API do Diretor (usada pelo index.html) ----
+
+    // Vídeo final do projeto (streaming com Range, para o player do navegador)
+    const videoMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/video$/);
+    if (videoMatch && req.method === 'GET') {
+      const id = decodeURIComponent(videoMatch[1]);
+      try {
+        const project = getProject(id);
+        const file = project?.output?.finalPath;
+        if (!file || !fs.existsSync(file)) return json(res, 404, { error: 'vídeo ainda não gerado' });
+        const stat = fs.statSync(file);
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Accept-Ranges', 'bytes');
+        const range = req.headers.range;
+        if (range) {
+          const m = /bytes=(\d+)-(\d*)/.exec(range);
+          const start = Number(m[1]);
+          const end = m[2] ? Number(m[2]) : stat.size - 1;
+          res.writeHead(206, {
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Content-Length': end - start + 1
+          });
+          return fs.createReadStream(file, { start, end }).pipe(res);
+        }
+        res.writeHead(200, { 'Content-Length': stat.size });
+        return fs.createReadStream(file).pipe(res);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
     if (url.pathname === '/api/projects' && req.method === 'GET') {
       return json(res, 200, { projects: listProjects() });
     }
@@ -173,7 +204,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { project });
     }
 
-    const apiMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(analyze|ideas|expand))?$/);
+    const apiMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(analyze|ideas|expand|produce))?$/);
     if (apiMatch) {
       const id = decodeURIComponent(apiMatch[1]);
       const action = apiMatch[2];
@@ -186,14 +217,27 @@ const server = http.createServer(async (req, res) => {
           if (runningActions.has(id)) {
             return json(res, 409, { error: `Já existe uma etapa em andamento: ${runningActions.get(id)}` });
           }
+          // O Gemini usa uma única aba: não misture etapas de projetos diferentes.
+          const other = [...runningActions.entries()].find(([projectId]) => projectId !== id);
+          if (other) {
+            return json(res, 409, {
+              error: `Outro projeto está executando "${other[1]}". Aguarde terminar antes de iniciar esta etapa.`
+            });
+          }
           let body = {};
-          if (action === 'expand') body = await readBody(req);
+          if (action === 'expand' || action === 'produce') body = await readBody(req);
           const job =
             action === 'analyze'
               ? () => analyzeProject(id)
               : action === 'ideas'
                 ? () => suggestIdeas(id)
-                : () => expandIdea(id, body.index ?? 0);
+                : action === 'expand'
+                  ? () => expandIdea(id, body.index ?? 0)
+                  : () =>
+                      produceProject(id, {
+                        music: body.music !== false,
+                        musicVolume: typeof body.musicVolume === 'number' ? body.musicVolume : 0.32
+                      });
 
           runningActions.set(id, action);
           // roda em segundo plano: o site consulta o projeto até a etapa terminar

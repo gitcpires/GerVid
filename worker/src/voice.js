@@ -5,7 +5,7 @@ import { execFileP, retry } from './util.js';
 import { buildKaraokeAss } from './subtitle.js';
 
 // Gera a narração (mp3) e a legenda karaokê (ass) da cena.
-export async function generateVoice(text, mp3Path, assPath) {
+export async function generateVoice(text, mp3Path, assPath, { width, height } = {}) {
   const txtPath = mp3Path.replace(/\.mp3$/, '.txt');
   const wordsPath = mp3Path.replace(/\.mp3$/, '.words.json');
   fs.writeFileSync(txtPath, text, 'utf8');
@@ -29,5 +29,5 @@ export async function generateVoice(text, mp3Path, assPath) {
   if (!Array.isArray(words) || !words.length) {
     throw new Error('edge-tts não retornou timestamps de palavras');
   }
-  buildKaraokeAss(words, assPath);
+  buildKaraokeAss(words, assPath, { width, height });
 }

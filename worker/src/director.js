@@ -222,6 +222,10 @@ export function getProject(id) {
   return readProject(id);
 }
 
+export function saveProject(project) {
+  return writeProject(project);
+}
+
 // Marca um erro no projeto (usado pela API quando uma etapa assíncrona falha).
 export function markProjectError(id, message) {
   try {
@@ -259,7 +263,7 @@ export function listProjects() {
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
-function loadStyleImages(project) {
+export function loadStyleImages(project) {
   return project.styleImages.map((rel, i) => {
     const abs = path.join(projectDir(project.id), rel);
     const buf = fs.readFileSync(abs);

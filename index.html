@@ -94,10 +94,22 @@
         <div id="tkCharacterSheet" class="text-[11px] text-zinc-300 bg-bg border border-border rounded-xl p-3 space-y-1"></div>
         <textarea id="tkScript" rows="12"
           class="w-full bg-bg border border-border rounded-xl p-3 text-[11px] text-zinc-200 focus:outline-none focus:border-orange-500"></textarea>
-        <button type="button" onclick="tkProduce()"
-          class="w-full py-3 rounded-xl bg-zinc-800 border border-border text-xs font-bold text-zinc-300">
-          Próxima fase: animar no Flow
+        <button type="button" onclick="tkProduce()" id="tkProduceBtn"
+          class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
+          Produzir vídeo 9:16
         </button>
+
+        <div id="tkProduceBox" class="hidden space-y-2 pt-1">
+          <div class="h-2 bg-bg rounded-full overflow-hidden border border-border">
+            <div id="tkProgressBar" class="h-full bg-orange-500 transition-all" style="width: 0%"></div>
+          </div>
+          <p id="tkProgressText" class="text-[11px] text-zinc-400"></p>
+          <video id="tkVideo" controls playsinline class="hidden w-full rounded-xl border border-border"></video>
+          <a id="tkDownload" download
+            class="hidden w-full py-2.5 rounded-xl bg-zinc-800 border border-border text-center text-xs font-bold text-zinc-200">
+            Baixar vídeo
+          </a>
+        </div>
       </div>
     </section>
 
@@ -1081,8 +1093,57 @@
       document.getElementById('tkScript').value = lines.join('\n');
     }
 
-    window.tkProduce = function () {
-      tkSetStatus('Próxima fase: animar cada cena no Flow (Veo) e juntar no vídeo final.', 'ok');
+    window.tkProduce = async function () {
+      if (!tkProject) return;
+      const id = tkProject.id;
+      const box = document.getElementById('tkProduceBox');
+      const video = document.getElementById('tkVideo');
+      const download = document.getElementById('tkDownload');
+      const bar = document.getElementById('tkProgressBar');
+      const text = document.getElementById('tkProgressText');
+      const btn = document.getElementById('tkProduceBtn');
+
+      box.classList.remove('hidden');
+      video.classList.add('hidden');
+      download.classList.add('hidden');
+      bar.style.width = '0%';
+      text.textContent = 'Iniciando...';
+      btn.disabled = true;
+
+      try {
+        await tkApi(`/api/projects/${id}/produce`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 2500));
+          const d = await tkApi(`/api/projects/${id}`);
+          const p = d.project;
+          const prog = p.progress || {};
+          if (typeof prog.percent === 'number') bar.style.width = `${prog.percent}%`;
+          text.textContent = prog.message || 'Produzindo...';
+          if (p.status === 'erro') throw new Error(p.error || 'A produção falhou');
+          if (p.status === 'pronto' && !d.running) {
+            const url = `${TK_API}/api/projects/${id}/video`;
+            video.src = url;
+            video.classList.remove('hidden');
+            download.href = url;
+            download.download = (p.output && p.output.file) || 'video.mp4';
+            download.classList.remove('hidden');
+            bar.style.width = '100%';
+            text.textContent = 'Vídeo pronto!';
+            tkSetStatus('Vídeo 9:16 produzido. 🎬', 'ok');
+            break;
+          }
+        }
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+        text.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
     };
 
     tkRenderSlots();

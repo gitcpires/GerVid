@@ -123,6 +123,27 @@ export async function generateImageViaGemini(prompt) {
     () => enqueueAndWait('gemini_image', { prompt }, 300),
     { label: 'imagem no Gemini', attempts: 2, delay: 5000 }
   );
+  return imageFromResult(result);
+}
+
+// Gera uma imagem usando até 6 imagens de referência (mantém personagem/estilo).
+export async function generateImageViaGeminiRefs(prompt, images) {
+  const payload = {
+    prompt,
+    images: (images || []).slice(0, 6).map((img, i) => ({
+      b64: img.b64,
+      mime: img.mime || 'image/jpeg',
+      name: img.name || `ref${i + 1}.jpg`
+    }))
+  };
+  const result = await retry(
+    () => enqueueAndWait('gemini_image_ref', payload, 420),
+    { label: 'imagem com referência no Gemini', attempts: 2, delay: 5000 }
+  );
+  return imageFromResult(result);
+}
+
+function imageFromResult(result) {
   const data = result?.data || result;
   if (data?.base64) {
     return { buffer: Buffer.from(data.base64, 'base64'), mime: data.mime || 'image/png' };
@@ -132,11 +153,15 @@ export async function generateImageViaGemini(prompt) {
     return { buffer: Buffer.from(b64, 'base64'), mime: 'image/png' };
   }
   if (data?.src) {
-    const r = await fetch(data.src, { signal: AbortSignal.timeout(60000) });
-    if (!r.ok) throw new Error(`download da imagem falhou: HTTP ${r.status}`);
-    return { buffer: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || 'image/png' };
+    return fetchImage(data.src);
   }
   throw new Error('Gemini não devolveu bytes de imagem');
+}
+
+async function fetchImage(src) {
+  const r = await fetch(src, { signal: AbortSignal.timeout(60000) });
+  if (!r.ok) throw new Error(`download da imagem falhou: HTTP ${r.status}`);
+  return { buffer: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || 'image/png' };
 }
 
 export async function bridgeAvailable() {

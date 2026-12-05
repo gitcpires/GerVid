@@ -43,7 +43,13 @@ function groupWords(words) {
   return lines;
 }
 
-export function buildKaraokeAss(words, assPath, { width = 1920, height = 1080 } = {}) {
+export function buildKaraokeAss(words, assPath, { width = 1920, height = 1080, fontSize, marginV, outline } = {}) {
+  const vertical = height > width;
+  const font = fontSize || (vertical ? Math.round(height * 0.042) : 58);
+  const mv = marginV != null ? marginV : vertical ? Math.round(height * 0.17) : 90;
+  const out = outline != null ? outline : vertical ? 6 : 4;
+  const sideMargin = Math.round(width * 0.06);
+
   const header = `[Script Info]
 ScriptType: v4.00+
 PlayResX: ${width}
@@ -53,7 +59,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,Arial Black,58,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,4,2,2,60,60,90,1
+Style: Karaoke,Arial Black,${font},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,${out},2,2,${sideMargin},${sideMargin},${mv},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

@@ -71,6 +71,7 @@ export async function addMusic(videoPath, musicPath, outPath, { volume = 0.32 } 
       '-c:v', 'copy',
       '-c:a', 'aac',
       '-b:a', '192k',
+      '-movflags', '+faststart',
       '-shortest',
       path.basename(outPath)
     ],

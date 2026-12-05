@@ -2,8 +2,8 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.5.0';
-const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'open_url'].join(',');
+const VERSION = '0.6.0';
+const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -78,7 +78,7 @@ function patternMatches(url, pattern) {
 
 async function runJob(job) {
   // Trabalhos do Gemini rodam no content script da aba (não morrem com o service worker).
-  const GEMINI_TYPES = ['gemini_ask', 'gemini_ask_images', 'gemini_image', 'gemini_read'];
+  const GEMINI_TYPES = ['gemini_ask', 'gemini_ask_images', 'gemini_image', 'gemini_image_ref', 'gemini_read'];
   if (GEMINI_TYPES.includes(job.type)) {
     const tabId = await getTab('https://gemini.google.com/*', 'https://gemini.google.com/app');
     await sleep(600 + Math.random() * 800);

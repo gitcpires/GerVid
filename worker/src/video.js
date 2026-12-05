@@ -34,11 +34,13 @@ function variants(segSeconds) {
   ];
 }
 
-async function renderSegment({ image, out, seconds, variant, cwd }) {
+async function renderSegment({ image, out, seconds, variant, cwd, width, height }) {
+  const sw = Math.round(width * 1.5);
+  const sh = Math.round(height * 1.5);
   const vf = [
-    'scale=2400:1350:force_original_aspect_ratio=increase',
-    'crop=2400:1350',
-    `zoompan=z='${variant.z}':x='${variant.x}':y='${variant.y}':d=1:s=${VIDEO.width}x${VIDEO.height}:fps=${VIDEO.fps}`
+    `scale=${sw}:${sh}:force_original_aspect_ratio=increase`,
+    `crop=${sw}:${sh}`,
+    `zoompan=z='${variant.z}':x='${variant.x}':y='${variant.y}':d=1:s=${width}x${height}:fps=${VIDEO.fps}`
   ].join(',');
 
   await execFileP(
@@ -60,7 +62,7 @@ async function renderSegment({ image, out, seconds, variant, cwd }) {
 }
 
 // Renderiza uma cena com cortes rápidos + narração + legenda karaokê.
-export async function renderScene({ image, audio, subs, out, index }) {
+export async function renderScene({ image, audio, subs, out, index, width = VIDEO.width, height = VIDEO.height }) {
   const dir = path.dirname(out);
   const duration = await probeDuration(audio);
 
@@ -72,7 +74,7 @@ export async function renderScene({ image, audio, subs, out, index }) {
   for (let k = 0; k < count; k++) {
     const seg = path.join(dir, `seg-${String(index + 1).padStart(2, '0')}-${String(k + 1).padStart(3, '0')}.mp4`);
     const variant = pool[(index + k) % pool.length];
-    await renderSegment({ image, out: seg, seconds: segSeconds, variant, cwd: dir });
+    await renderSegment({ image, out: seg, seconds: segSeconds, variant, cwd: dir, width, height });
     segFiles.push(seg);
   }
 
@@ -120,7 +122,7 @@ export async function concatScenes(sceneFiles, outFile) {
 
   await execFileP(
     'ffmpeg',
-    ['-y', '-f', 'concat', '-safe', '0', '-i', 'concat.txt', '-c', 'copy', path.basename(outFile)],
+    ['-y', '-f', 'concat', '-safe', '0', '-i', 'concat.txt', '-c', 'copy', '-movflags', '+faststart', path.basename(outFile)],
     { cwd: dir }
   );
 }
