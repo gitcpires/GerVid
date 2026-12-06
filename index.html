@@ -1191,9 +1191,11 @@
         await new Promise((r) => setTimeout(r, 2000));
         const d = await tkApi(`/api/projects/${id}`);
         const p = d.project;
-        if (p.status === 'erro') throw new Error(p.error || 'A etapa falhou');
         if (onTick) onTick(p);
         if (p.status === targetStatus && !d.running) return p;
+        // Ao repetir uma etapa após um erro, o status antigo continua "erro"
+        // enquanto a nova tentativa roda — só falha se não houver nada rodando.
+        if (!d.running && p.status === 'erro') throw new Error(p.error || 'A etapa falhou');
         if (!d.running && p.status !== targetStatus) {
           throw new Error(p.error || 'A etapa terminou sem resultado');
         }
