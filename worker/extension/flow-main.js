@@ -350,17 +350,14 @@
 
   async function gerarVideoI2v({ prompt, imageMediaId, modelo, rpcAspect, proj }) {
     const tk = await token('VIDEO_GENERATION');
-    const inner = [[
-      [[null, null, [[[prompt]]]], modelo, rpcAspect, null, [null, imageMediaId, null, null, null, [0, null, 1, 1]], [null, null, null, null, U(), U()]],
-      CTX(proj, tk),
-      [U(), 2]
-    ]];
+    // Mesmo envelope validado no flow-core de referência (eb1hJf/i2v).
+    const inner = [[[[null, null, [[[prompt]]]], modelo, rpcAspect, null, [null, imageMediaId, null, null, null, [0, null, 1, 1]], [null, null, null, null, U(), U()]]], CTX(proj, tk), [U(), 2]];
     const r = await batch('eb1hJf', inner, proj);
     const e = flowErrorCode(r.t);
     const fora = new Set([proj, imageMediaId].map((x) => String(x).toLowerCase()));
     const cands = uuids(r.t).filter((x) => !fora.has(x.toLowerCase()));
     if (r.s !== 200 || e || !cands.length) {
-      throw new Error(e || `O Flow recusou iniciar a animação (HTTP ${r.s}).`);
+      throw new Error(e || `O Flow recusou iniciar a animação (HTTP ${r.s}, ${cands.length} candidatos). Resposta: ${String(r.t || '').slice(0, 300)}`);
     }
     return cands;
   }

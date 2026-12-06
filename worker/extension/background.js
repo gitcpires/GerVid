@@ -2,7 +2,7 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.7.4';
+const VERSION = '0.7.5';
 const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_image', 'flow_info', 'flow_diag', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
