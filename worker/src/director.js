@@ -511,6 +511,8 @@ export async function expandIdea(id, index) {
     '- Mantenha EXATAMENTE o mesmo personagem (aparência, roupa, idade) e o mesmo cenário em todas as cenas.',
     '- Repita EXATAMENTE a mesma descrição física completa do personagem em TODOS os prompts IMAGEM e VIDEO (mesmo rosto, cabelo, roupa e idade, palavra por palavra) para o personagem NÃO mudar entre cenas.',
     '- Repita os mesmos descritores de estilo visual (traço, paleta e iluminação da análise) em todos os prompts IMAGEM.',
+    '- Nos prompts IMAGEM, enumere os objetos com contagem e posição definidas (um rádio sobre a mesa, duas cadeiras à esquerda...), para nenhum objeto sumir ou duplicar entre as cenas.',
+    '- Nos prompts VIDEO, descreva UMA ação simples e contínua, com enquadramento estável e câmera muito lenta; o personagem fica de boca fechada e em silêncio o tempo todo (quem fala é só o narrador em off, sem dublagem/labial), e cada objeto do primeiro quadro permanece exatamente igual durante toda a cena.',
     '- Se a referência tiver estilo musical, inclua elementos visuais de musical nas descrições (coreografia, figurino de palco, expressão), mas a narração continua sendo apenas a voz do narrador.',
     '- IMAGEM é o prompt do primeiro quadro, em INGLÊS, cinematográfico e coerente com o estilo.',
     `- VIDEO é o prompt do movimento de câmera e da ação, em INGLÊS, para animar esse primeiro quadro em ${videoSeconds} no Veo/Flow. Descreva uma ação contínua, sem cortes.`,

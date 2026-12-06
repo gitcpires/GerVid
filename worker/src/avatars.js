@@ -75,7 +75,7 @@ export async function generateProjectAvatars(id) {
         `Fictional character: ${nome}. ${descricao}`,
         'Match the reference medium exactly (2D illustration, pixel art, 3D animation, live action or musical style, as described in the style lock).',
         lock,
-        'Same exact face, hair, age and clothes as described. Clean character reference sheet style, no text.'
+        'Same exact face, hair, age and clothes as described. Mouth closed, calm expression. Clean character reference sheet style, no text.'
       ].filter(Boolean).join(' ');
 
       let generated;

@@ -42,7 +42,7 @@ function flowPrompt(scene, useFlowAudio) {
     return `${base} Vertical 9:16 cinematic animation, one continuous shot. No dialogue, no singing and no narration; natural ambient sound only.`;
   }
   const line = String(scene.narracao || '').replace(/"/g, "'").trim();
-  return `${base} Vertical 9:16 cinematic animation, one continuous shot. Audio: ONLY one consistent adult male Brazilian Portuguese narrator voice-over (off-screen) speaks clearly and naturally, exactly this line and nothing else: "${line}". The on-screen character never talks or sings and never lip-syncs. No other voices.`;
+  return `${base} Vertical 9:16 cinematic animation, one continuous shot. Audio: ONLY one consistent adult male Brazilian Portuguese narrator voice-over (off-screen) speaks clearly and naturally, exactly this line and nothing else: "${line}". The on-screen character keeps the mouth completely closed and still for the whole clip (no talking, no singing, no lip-sync, no mouth movement), even while the narrator speaks. No other voices.`;
 }
 
 // Travas de consistência repetidas em todos os prompts: mesmo personagem e
@@ -67,6 +67,12 @@ function buildLocks(project) {
   if (a.regrasConsistencia?.length) {
     parts.push(`CONSISTENCY RULES: ${a.regrasConsistencia.join('; ')}`);
   }
+  // Trava de movimento/objetos: reduz boca mexendo com a narração e objetos sumindo/duplicando.
+  parts.push(
+    'MOTION LOCK: stable framing, only very slow gentle camera movement and one simple continuous action. ' +
+    'Every object from the first frame stays present exactly once, in the same position and shape, for the whole clip: nothing appears, disappears, duplicates, melts or morphs. ' +
+    'The character stays silent with mouth completely closed and still (no talking, no singing, no lip-sync), moving only subtly (blinking, breathing, slight head or body shift).'
+  );
   return parts;
 }
 
