@@ -6,8 +6,17 @@ import { slugify } from './util.js';
 import { getProject, loadStyleImages, saveProject } from './director.js';
 import { generateImageWithRefs } from './images.js';
 import { generateVoice } from './voice.js';
-import { concatScenes, probeDuration, renderScene } from './video.js';
+import { buildEstimatedAss } from './subtitle.js';
+import {
+  audioMeanVolume,
+  concatScenes,
+  prepareExternalScene,
+  probeDuration,
+  probeMedia,
+  renderScene
+} from './video.js';
 import { addMusic, generateDarkMusic } from './music.js';
+import { animateImageViaFlow, getFlowInfo } from './analyze.js';
 
 function fileReady(file, minBytes = 1) {
   try {
@@ -17,39 +26,99 @@ function fileReady(file, minBytes = 1) {
   }
 }
 
-// Produz o vídeo final (9:16) a partir do roteiro do projeto:
-// imagem por cena (com referência de estilo) -> narração + legenda -> clipe -> trilha.
-// Se uma etapa falhar, uma nova chamada reaproveita as cenas já concluídas.
-export async function produceProject(id, { music = true, musicVolume = 0.32, resume = true } = {}) {
+function imagePayload(file) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  return {
+    b64: fs.readFileSync(file).toString('base64'),
+    mime,
+    name: path.basename(file)
+  };
+}
+
+function flowPrompt(scene, useFlowAudio) {
+  const base = String(scene.videoPrompt || scene.imagemPrompt || '').trim();
+  if (!useFlowAudio) {
+    return `${base} Vertical 9:16 cinematic animation, one continuous shot. No dialogue and no narration; natural ambient sound only.`;
+  }
+  const line = String(scene.narracao || '').replace(/"/g, "'").trim();
+  return `${base} Vertical 9:16 cinematic animation, one continuous shot. Add a consistent Brazilian Portuguese male narrator voice-over (not lip-sync dialogue), speaking clearly and naturally, exactly this line and nothing else: "${line}"`;
+}
+
+function hashOf(parts) {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
+}
+
+// Produz o vídeo final a partir do roteiro do projeto.
+// - slideshow: imagem + TTS + legenda + zoompan (comportamento anterior)
+// - flow: imagem -> animação i2v no Flow/Veo -> áudio do Flow (quando audível) ou TTS -> montagem
+// Se uma etapa falhar, uma nova chamada reaproveita imagens/clipes já concluídos.
+export async function produceProject(id, {
+  animation = undefined,
+  flowAudio = undefined,
+  flowProjectUrl = '',
+  flowMaxCreditsPerClip = 10,
+  music = true,
+  musicVolume = null,
+  resume = true
+} = {}) {
   const project = getProject(id);
   const script = project.script;
   if (!script?.cenas?.length) throw new Error('O projeto ainda não tem roteiro');
 
+  const mode = animation === 'flow' || animation === 'slideshow'
+    ? animation
+    : project.animation === 'flow'
+      ? 'flow'
+      : 'slideshow';
+  const useFlowAudio = flowAudio === undefined ? project.flowAudio !== false : flowAudio !== false;
+  const effectiveMusicVolume = typeof musicVolume === 'number'
+    ? musicVolume
+    : mode === 'flow' && useFlowAudio
+      ? 0.15
+      : 0.32;
+
   const plat = platformConfig(project.platform);
   const { width, height } = plat;
-  const scriptHash = createHash('sha256')
-    .update(JSON.stringify({ script, width, height, styleImages: project.styleImages }))
-    .digest('hex')
-    .slice(0, 16);
+  const baseScriptHash = hashOf({ script, width, height, styleImages: project.styleImages });
+  const scriptHash = hashOf({
+    baseScriptHash,
+    mode,
+    useFlowAudio,
+    width,
+    height
+  });
 
-  if (resume && project.status === 'pronto' && project.output?.scriptHash === scriptHash && fileReady(project.output.finalPath, 10000)) {
+  if (
+    resume &&
+    project.status === 'pronto' &&
+    project.output?.scriptHash === scriptHash &&
+    fileReady(project.output.finalPath, 10000)
+  ) {
     return project;
   }
 
-  const canResume =
+  const canResumeDir =
     resume &&
-    project.output?.scriptHash === scriptHash &&
     project.output?.dir &&
+    project.output?.baseScriptHash === baseScriptHash &&
     fs.existsSync(project.output.dir);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const dir = canResume
+  const dir = canResumeDir
     ? project.output.dir
     : path.join(OUTPUT_DIR, `${stamp}-${slugify(script.titulo || project.id)}`);
   fs.mkdirSync(dir, { recursive: true });
 
   const styleRefs = loadStyleImages(project);
   const total = script.cenas.length;
+
+  project.animation = mode;
+  project.flowAudio = useFlowAudio;
+  project.flowProjectUrl = String(flowProjectUrl || project.flowProjectUrl || '').trim();
+  if (!canResumeDir || !Array.isArray(project.flowScenes)) {
+    project.flowScenes = Array.from({ length: total }, () => ({}));
+  }
 
   const setProgress = (patch) => {
     project.progress = {
@@ -66,16 +135,61 @@ export async function produceProject(id, { music = true, musicVolume = 0.32, res
   project.output = {
     dir,
     scriptHash,
+    baseScriptHash,
     width,
     height,
-    aspect: plat.aspect
+    aspect: plat.aspect,
+    animation: mode,
+    flowAudio: useFlowAudio
   };
   setProgress({
     stage: 'inicio',
     percent: 0,
-    message: canResume ? 'Retomando a produção sem repetir cenas prontas...' : 'Preparando a produção...'
+    message: canResumeDir
+      ? 'Retomando a produção sem repetir cenas prontas...'
+      : mode === 'flow'
+        ? 'Preparando a produção animada no Flow...'
+        : 'Preparando a produção...'
   });
   fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify(project, null, 2), 'utf8');
+
+  if (mode === 'flow') {
+    const needsNewClip = script.cenas.some((_, i) => {
+      const raw = path.join(dir, `flow${String(i + 1).padStart(2, '0')}.mp4`);
+      return !fileReady(raw, 10000);
+    });
+
+    if (needsNewClip) {
+      setProgress({
+        stage: 'flow-check',
+        percent: 1,
+        message: 'Verificando projeto, modelo e créditos do Flow...'
+      });
+      const flowInfo = await getFlowInfo({
+        projectUrl: project.flowProjectUrl,
+        aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
+        maxCreditsPerClip: flowMaxCreditsPerClip
+      });
+      if (!flowInfo.ok || !flowInfo.projeto) {
+        throw new Error(flowInfo.erro || 'Abra um projeto do Flow na aba do Flow e tente novamente.');
+      }
+      if (!flowInfo.modelo) {
+        throw new Error(flowInfo.erro || 'Nenhum modelo i2v do Flow disponível dentro do limite de créditos.');
+      }
+      project.flowInfo = {
+        projeto: flowInfo.projeto,
+        creditos: flowInfo.creditos ?? null,
+        modelo: flowInfo.modelo,
+        checkedAt: new Date().toISOString()
+      };
+      setProgress({
+        stage: 'flow-check',
+        percent: 2,
+        message: `Flow pronto: ${flowInfo.modelo.nome || flowInfo.modelo.key}` +
+          `${flowInfo.modelo.custoMinimo != null ? ` (~${flowInfo.modelo.custoMinimo} créditos/clipe)` : ''}...`
+      });
+    }
+  }
 
   const sceneFiles = [];
 
@@ -86,6 +200,8 @@ export async function produceProject(id, { music = true, musicVolume = 0.32, res
     const audio = path.join(dir, `scene${n}.mp3`);
     const subs = path.join(dir, `scene${n}.ass`);
     const clip = path.join(dir, `scene${n}.mp4`);
+    const flowRaw = path.join(dir, `flow${n}.mp4`);
+    const flowClip = path.join(dir, `scene${n}-flow.mp4`);
     const base = Math.round((i / total) * 100);
 
     setProgress({
@@ -100,62 +216,164 @@ export async function produceProject(id, { music = true, musicVolume = 0.32, res
       await generateImageWithRefs(scene.imagemPrompt, styleRefs, image, { width, height, seed: 1000 + i });
     }
 
-    setProgress({
-      stage: 'voz',
-      scene: i + 1,
-      percent: base + Math.round(30 / total),
-      message: fileReady(audio, 1000) && fileReady(subs)
-        ? `Cena ${i + 1}/${total}: narração já pronta...`
-        : `Cena ${i + 1}/${total}: narração e legendas...`
-    });
-    if (!fileReady(audio, 1000) || !fileReady(subs)) {
-      await generateVoice(scene.narracao, audio, subs, { width, height });
+    if (mode === 'slideshow') {
+      setProgress({
+        stage: 'voz',
+        scene: i + 1,
+        percent: base + Math.round(30 / total),
+        message: fileReady(audio, 1000) && fileReady(subs)
+          ? `Cena ${i + 1}/${total}: narração já pronta...`
+          : `Cena ${i + 1}/${total}: narração e legendas...`
+      });
+      if (!fileReady(audio, 1000) || !fileReady(subs)) {
+        await generateVoice(scene.narracao, audio, subs, { width, height });
+      }
+
+      setProgress({
+        stage: 'render',
+        scene: i + 1,
+        percent: base + Math.round(60 / total),
+        message: fileReady(clip, 10000)
+          ? `Cena ${i + 1}/${total}: clipe já montado...`
+          : `Cena ${i + 1}/${total}: montando o clipe...`
+      });
+      if (!fileReady(clip, 10000)) {
+        await renderScene({ image, audio, subs, out: clip, index: i, width, height });
+      }
+      sceneFiles.push(clip);
+      continue;
     }
 
+    // ---------- Modo Flow: anima o primeiro quadro ----------
     setProgress({
-      stage: 'render',
+      stage: 'flow',
       scene: i + 1,
-      percent: base + Math.round(60 / total),
-      message: fileReady(clip, 10000)
-        ? `Cena ${i + 1}/${total}: clipe já montado...`
-        : `Cena ${i + 1}/${total}: montando o clipe...`
+      percent: base + Math.round(15 / total),
+      message: fileReady(flowRaw, 10000)
+        ? `Cena ${i + 1}/${total}: clipe do Flow já gerado, reaproveitando...`
+        : `Cena ${i + 1}/${total}: animando a imagem no Flow/Veo...`
     });
-    if (!fileReady(clip, 10000)) {
-      await renderScene({ image, audio, subs, out: clip, index: i, width, height });
+
+    if (!fileReady(flowRaw, 10000)) {
+      const animated = await animateImageViaFlow({
+        prompt: flowPrompt(scene, useFlowAudio),
+        image: imagePayload(image),
+        projectUrl: project.flowProjectUrl,
+        aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
+        maxCreditsPerClip: flowMaxCreditsPerClip
+      });
+      if (animated.buffer.length < 10000) throw new Error('O clipe devolvido pelo Flow é pequeno demais.');
+      fs.writeFileSync(flowRaw, animated.buffer);
+      project.flowScenes[i] = {
+        mediaId: animated.mediaId,
+        imageMediaId: animated.imageMediaId,
+        modelo: animated.modelo,
+        modeloNome: animated.modeloNome,
+        custoPrevisto: animated.custoPrevisto,
+        custoMedido: animated.custoMedido,
+        generatedAt: new Date().toISOString()
+      };
+      saveProject(project);
     }
-    sceneFiles.push(clip);
+
+    const media = await probeMedia(flowRaw);
+    const meanVolume = media.hasAudio ? await audioMeanVolume(flowRaw) : -Infinity;
+    const flowHasAudibleAudio = media.hasAudio && meanVolume > -55;
+
+    setProgress({
+      stage: 'flow-audio',
+      scene: i + 1,
+      percent: base + Math.round(45 / total),
+      message: `Cena ${i + 1}/${total}: preparando áudio e legendas do clipe...`
+    });
+
+    if (!fileReady(flowClip, 10000)) {
+      if (useFlowAudio && flowHasAudibleAudio) {
+        const flowSubs = path.join(dir, `scene${n}-flow.ass`);
+        if (!fileReady(flowSubs)) {
+          buildEstimatedAss(scene.narracao, flowSubs, media.duration, { width, height });
+        }
+        project.flowScenes[i] = {
+          ...(project.flowScenes[i] || {}),
+          audioSource: 'flow',
+          meanVolume: Number.isFinite(meanVolume) ? Math.round(meanVolume * 10) / 10 : null
+        };
+        saveProject(project);
+        await prepareExternalScene({
+          clip: flowRaw,
+          subs: flowSubs,
+          out: flowClip,
+          width,
+          height,
+          targetDuration: media.duration,
+          audioSource: 'clip'
+        });
+      } else {
+        if (!fileReady(audio, 1000) || !fileReady(subs)) {
+          await generateVoice(scene.narracao, audio, subs, { width, height });
+        }
+        project.flowScenes[i] = {
+          ...(project.flowScenes[i] || {}),
+          audioSource: 'tts',
+          flowAudioPresent: flowHasAudibleAudio,
+          meanVolume: Number.isFinite(meanVolume) ? Math.round(meanVolume * 10) / 10 : null
+        };
+        saveProject(project);
+        await prepareExternalScene({
+          clip: flowRaw,
+          audio,
+          subs,
+          out: flowClip,
+          width,
+          height,
+          audioSource: 'external'
+        });
+      }
+    }
+
+    sceneFiles.push(flowClip);
   }
 
-  setProgress({ stage: 'concat', percent: 96, message: 'Juntando as cenas...' });
-  const silent = path.join(dir, 'video-sem-musica.mp4');
-  await concatScenes(sceneFiles, silent);
+  setProgress({ stage: 'concat', percent: 96, message: 'Juntando as cenas para montar a história...' });
+  const silent = path.join(dir, mode === 'flow' ? 'video-sem-musica-flow.mp4' : 'video-sem-musica.mp4');
+  await concatScenes(sceneFiles, silent, { reencode: mode === 'flow' });
 
   let finalPath;
   if (music) {
     setProgress({ stage: 'trilha', percent: 98, message: 'Gerando trilha e mixando...' });
     const duration = await probeDuration(silent);
-    const track = path.join(dir, 'trilha.mp3');
+    const track = path.join(dir, mode === 'flow' ? 'trilha-flow.mp3' : 'trilha.mp3');
     await generateDarkMusic(track, duration);
-    finalPath = path.join(dir, 'video.mp4');
-    await addMusic(silent, track, finalPath, { volume: musicVolume });
+    finalPath = path.join(dir, mode === 'flow' ? 'video-flow.mp4' : 'video.mp4');
+    await addMusic(silent, track, finalPath, { volume: effectiveMusicVolume });
     fs.rmSync(silent, { force: true });
   } else {
-    finalPath = path.join(dir, 'video.mp4');
+    finalPath = path.join(dir, mode === 'flow' ? 'video-flow.mp4' : 'video.mp4');
     fs.rmSync(finalPath, { force: true });
     fs.renameSync(silent, finalPath);
   }
 
+  const measuredCredits = (project.flowScenes || []).reduce(
+    (sum, s) => sum + (Number.isFinite(s?.custoMedido) ? s.custoMedido : 0),
+    0
+  );
+
   project.output = {
     dir,
     scriptHash,
+    baseScriptHash,
     finalPath,
     file: path.basename(finalPath),
     width,
     height,
-    aspect: plat.aspect
+    aspect: plat.aspect,
+    animation: mode,
+    flowAudio: useFlowAudio,
+    ...(mode === 'flow' ? { flowCreditsMeasured: measuredCredits } : {})
   };
   project.status = 'pronto';
   setProgress({ stage: 'pronto', percent: 100, message: 'Vídeo pronto!' });
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify(project, null, 2), 'utf8');
 
   return project;
 }

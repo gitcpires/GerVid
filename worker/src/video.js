@@ -15,6 +15,39 @@ export async function probeDuration(file) {
   return parseFloat(stdout.trim()) || 0;
 }
 
+export async function probeMedia(file) {
+  const { stdout } = await execFileP('ffprobe', [
+    '-v', 'error',
+    '-show_entries', 'stream=codec_type,codec_name,width,height:format=duration',
+    '-of', 'json',
+    file
+  ]);
+  const data = JSON.parse(stdout || '{}');
+  const streams = Array.isArray(data.streams) ? data.streams : [];
+  const video = streams.find((s) => s.codec_type === 'video');
+  return {
+    duration: parseFloat(data.format?.duration || 0) || 0,
+    width: Number(video?.width || 0),
+    height: Number(video?.height || 0),
+    hasAudio: streams.some((s) => s.codec_type === 'audio'),
+    videoCodec: video?.codec_name || ''
+  };
+}
+
+// Volume médio aproximado para distinguir um clipe realmente mudo de um com fala/ambiente.
+export async function audioMeanVolume(file) {
+  try {
+    const { stderr } = await execFileP('ffmpeg', [
+      '-i', file, '-vn', '-af', 'volumedetect', '-f', 'null', '-'
+    ]);
+    const match = String(stderr || '').match(/mean_volume:\s*(-?[\d.]+) dB/);
+    return match ? parseFloat(match[1]) : -Infinity;
+  } catch (e) {
+    const match = String(e?.message || '').match(/mean_volume:\s*(-?[\d.]+) dB/);
+    return match ? parseFloat(match[1]) : -Infinity;
+  }
+}
+
 // Variantes de "câmera" para simular ângulos diferentes na mesma imagem.
 function variants(segSeconds) {
   const D = Math.max(1, Math.round(segSeconds * VIDEO.fps));
@@ -115,8 +148,84 @@ export async function renderScene({ image, audio, subs, out, index, width = VIDE
   fs.rmSync(silent, { force: true });
 }
 
-export async function concatScenes(sceneFiles, outFile) {
+// Normaliza um clipe externo (Flow) para o formato final.
+// audioSource='clip' mantém o áudio do clipe; 'external' usa o arquivo de narração informado.
+export async function prepareExternalScene({
+  clip,
+  audio = null,
+  subs = null,
+  out,
+  width = VIDEO.width,
+  height = VIDEO.height,
+  targetDuration = null,
+  audioSource = 'clip'
+}) {
+  const dir = path.dirname(out);
+  const sourceDuration = await probeDuration(clip);
+  const target = Number(targetDuration) > 0
+    ? Number(targetDuration)
+    : audioSource === 'external' && audio
+      ? await probeDuration(audio)
+      : sourceDuration;
+
+  const sw = Math.round(width * 1.5);
+  const sh = Math.round(height * 1.5);
+  const pad = target > sourceDuration + 0.05
+    ? `,tpad=stop_mode=clone:stop_duration=${(target - sourceDuration).toFixed(3)}`
+    : '';
+  const subFilter = subs ? `,subtitles=${path.basename(subs)}` : '';
+  const videoChain = `[0:v]scale=${sw}:${sh}:force_original_aspect_ratio=increase,crop=${sw}:${sh},scale=${width}:${height},fps=${VIDEO.fps},setsar=1${pad}${subFilter}[v]`;
+  const audioInput = audioSource === 'external' ? '1:a' : '0:a';
+  const audioChain = `[${audioInput}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100,aformat=channel_layouts=stereo[a]`;
+
+  const args = ['-y', '-i', path.basename(clip)];
+  if (audioSource === 'external') {
+    if (!audio) throw new Error('Áudio externo não informado para preparar a cena.');
+    args.push('-i', path.basename(audio));
+  }
+  args.push(
+    '-filter_complex', `${videoChain};${audioChain}`,
+    '-map', '[v]',
+    '-map', '[a]',
+    '-t', target.toFixed(3),
+    '-c:v', 'libx264',
+    '-preset', 'veryfast',
+    '-crf', '20',
+    '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac',
+    '-b:a', '192k',
+    '-movflags', '+faststart',
+    path.basename(out)
+  );
+
+  await execFileP('ffmpeg', args, { cwd: dir });
+}
+
+export async function concatScenes(sceneFiles, outFile, { reencode = false } = {}) {
   const dir = path.dirname(outFile);
+
+  if (reencode) {
+    const args = ['-y'];
+    for (const file of sceneFiles) args.push('-i', path.basename(file));
+    const chain = sceneFiles.map((_, i) => `[${i}:v][${i}:a]`).join('') +
+      `concat=n=${sceneFiles.length}:v=1:a=1[v][a]`;
+    args.push(
+      '-filter_complex', chain,
+      '-map', '[v]',
+      '-map', '[a]',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', '20',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      path.basename(outFile)
+    );
+    await execFileP('ffmpeg', args, { cwd: dir });
+    return;
+  }
+
   const listPath = path.join(dir, 'concat.txt');
   fs.writeFileSync(listPath, sceneFiles.map((f) => `file '${path.basename(f)}'`).join('\n'), 'utf8');
 

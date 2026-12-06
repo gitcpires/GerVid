@@ -43,6 +43,23 @@ function groupWords(words) {
   return lines;
 }
 
+// Legenda estimada para clipes que já trazem a fala (ex.: áudio gerado pelo Flow).
+// Distribui as palavras pela duração do clipe, proporcionalmente ao tamanho de cada uma.
+export function buildEstimatedAss(text, assPath, duration, dims = {}) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  const safeDuration = Math.max(0.5, Number(duration) || 0.5);
+  const weights = words.map((w) => Math.max(2, w.length + 1));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+  let cursor = 0;
+  const timed = words.map((word, i) => {
+    const dur = (weights[i] / totalWeight) * safeDuration;
+    const item = { text: word, start: cursor, end: Math.min(safeDuration, cursor + dur) };
+    cursor += dur;
+    return item;
+  });
+  buildKaraokeAss(timed, assPath, dims);
+}
+
 export function buildKaraokeAss(words, assPath, { width = 1920, height = 1080, fontSize, marginV, outline } = {}) {
   const vertical = height > width;
   const font = fontSize || (vertical ? Math.round(height * 0.042) : 58);

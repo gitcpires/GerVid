@@ -112,6 +112,22 @@ GERVID_CUT_SECONDS=1.8
 GERVID_VOICE=pt-BR-AntonioNeural
 ```
 
-## Status da integração com Flow
+## Animação no Flow/Veo
 
-Os prompts de animação já são gerados por cena. A automação do Flow/Veo é uma etapa separada e ainda não é necessária para produzir o vídeo vertical atual; quando ativada, poderá consumir créditos do Flow.
+No painel, o modo **Flow/Veo** transforma o primeiro quadro de cada cena em um clipe animado (i2v), junta os clipes na ordem da história e monta o vídeo final. Nesse modo, o roteiro é criado com cenas de 8 segundos, então são necessárias menos imagens para a mesma duração.
+
+Antes de produzir:
+
+1. Recarregue a extensão **GerVid Bridge** em `chrome://extensions` (versão 0.7.0+).
+2. Abra ou crie um projeto em `https://flow.google.com/project/...` e recarregue essa aba.
+3. Deixe a aba do projeto aberta enquanto produz.
+
+O worker escolhe um modelo i2v compatível com áudio e 9:16 no catálogo da sua conta, preferindo modelos gratuitos de lower priority e respeitando `flowMaxCreditsPerClip` (padrão 10). Cada clipe pode consumir créditos do Flow.
+
+Com **“Usar a voz gerada pelo Flow”** marcado, o prompt pede uma narração em português brasileiro com o texto exato da cena. Se o clipe voltar sem fala audível, o worker gera a narração com TTS automaticamente e usa essa faixa no lugar. No modo Flow, a trilha é mixada mais baixo para não cobrir a voz.
+
+Arquivos do modo Flow por projeto:
+
+- `flowNN.mp4`: clipe bruto devolvido pelo Flow;
+- `sceneNN-flow.mp4`: clipe normalizado para 1080×1920 com legenda;
+- `video-flow.mp4`: vídeo final montado.

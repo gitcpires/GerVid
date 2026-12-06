@@ -340,6 +340,49 @@ async function fetchImage(src) {
   return { buffer: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || 'image/png' };
 }
 
+// Consulta projeto/modelo/créditos do Flow sem gerar nada (leitura).
+export async function getFlowInfo({ projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
+  const result = await enqueueAndWait('flow_info', { projectUrl, aspectRatio, maxCreditsPerClip }, 120);
+  return result?.data || result || {};
+}
+
+// Anima um primeiro quadro no Flow/Veo e devolve o Buffer do MP4.
+// Sem retry automático: repetir após timeout poderia gastar créditos duas vezes.
+export async function animateImageViaFlow({ prompt, image, projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
+  if (!prompt) throw new Error('Prompt de animação do Flow vazio.');
+  if (!image?.b64) throw new Error('Imagem da cena não recebida para animar no Flow.');
+
+  const result = await enqueueAndWait(
+    'flow_animate',
+    {
+      prompt,
+      imageB64: image.b64,
+      mime: image.mime || 'image/jpeg',
+      name: image.name || 'cena.jpg',
+      projectUrl,
+      aspectRatio,
+      maxCreditsPerClip
+    },
+    900
+  );
+
+  const data = result?.data || result;
+  if (!data?.base64) throw new Error('O Flow não devolveu os bytes do clipe animado.');
+  return {
+    buffer: Buffer.from(data.base64, 'base64'),
+    mime: data.mimeType || data.mime || 'video/mp4',
+    mediaId: data.mediaId || '',
+    imageMediaId: data.imageMediaId || '',
+    modelo: data.modelo || '',
+    modeloNome: data.modeloNome || data.modelo || '',
+    custoPrevisto: data.custoPrevisto ?? null,
+    custoMaximoPublicado: data.custoMaximoPublicado ?? null,
+    custoMedido: data.custoMedido ?? null,
+    projeto: data.projeto || '',
+    conta: data.conta || ''
+  };
+}
+
 export async function bridgeAvailable() {
   const health = await bridgeHealth();
   return Boolean(health?.extensionConnected);

@@ -1,11 +1,13 @@
 {
   "manifest_version": 3,
   "name": "GerVid Bridge",
-  "version": "0.6.0",
-  "description": "Ponte local do worker GerVid com o seu Chrome (Gemini, YouTube) de forma humanizada.",
+  "version": "0.7.0",
+  "description": "Ponte local do worker GerVid com o seu Chrome (Gemini, Flow e YouTube) de forma humanizada.",
   "permissions": ["tabs", "scripting", "alarms", "storage"],
   "host_permissions": [
     "https://gemini.google.com/*",
+    "https://flow.google.com/*",
+    "https://flow-content.google/*",
     "https://www.youtube.com/*",
     "http://127.0.0.1:8765/*"
   ],
@@ -16,6 +18,23 @@
     {
       "matches": ["https://gemini.google.com/*"],
       "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://flow.google.com/*"],
+      "js": ["flow-trap.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://flow.google.com/*"],
+      "js": ["flow-main.js"],
+      "run_at": "document_end",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://flow.google.com/*"],
+      "js": ["flow-content.js"],
       "run_at": "document_idle"
     }
   ],

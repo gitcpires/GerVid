@@ -69,6 +69,20 @@
           <div id="tkDurations" class="flex gap-1.5"></div>
         </div>
 
+        <div>
+          <label class="block text-[11px] text-zinc-400 mb-1" for="tkAnimation">Modo de produção</label>
+          <select id="tkAnimation" onchange="tkRenderAnimationMode()"
+            class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs">
+            <option value="flow" selected>Flow/Veo — animar cada imagem (recomendado)</option>
+            <option value="slideshow">Slideshow — imagem parada com zoom/pan e TTS</option>
+          </select>
+          <label id="tkFlowAudioLabel" class="flex items-center gap-2 text-[11px] text-zinc-300 mt-2">
+            <input id="tkFlowAudio" type="checkbox" checked class="accent-orange-500" />
+            Usar a voz gerada pelo Flow (com fallback para narração TTS se o clipe vier sem fala)
+          </label>
+          <p id="tkAnimationHint" class="text-[10px] text-zinc-500 mt-1"></p>
+        </div>
+
         <button type="button" onclick="tkAnalyze()" id="tkAnalyzeBtn"
           class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
           Analisar referência
@@ -96,7 +110,7 @@
           class="w-full bg-bg border border-border rounded-xl p-3 text-[11px] text-zinc-200 focus:outline-none focus:border-orange-500"></textarea>
         <button type="button" onclick="tkProduce()" id="tkProduceBtn"
           class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
-          Produzir vídeo 9:16
+          Produzir com Flow/Veo
         </button>
 
         <div id="tkProduceBox" class="hidden space-y-2 pt-1">
@@ -855,6 +869,24 @@
     const tkImages = new Array(TK_SLOTS).fill(null);
     let tkProject = null;
     let tkDuration = 60;
+    let tkAnimation = 'flow';
+
+    function tkRenderAnimationMode() {
+      const select = document.getElementById('tkAnimation');
+      tkAnimation = select ? select.value : tkAnimation;
+      const label = document.getElementById('tkFlowAudioLabel');
+      const hint = document.getElementById('tkAnimationHint');
+      const produceBtn = document.getElementById('tkProduceBtn');
+      if (label) label.classList.toggle('hidden', tkAnimation !== 'flow');
+      if (hint) {
+        hint.textContent = tkAnimation === 'flow'
+          ? 'Cada imagem vira um clipe de 8s no Flow. Deixe aberto um projeto do Flow (/project/...) no Chrome. Isso consome créditos do Flow.'
+          : 'Modo rápido e sem créditos do Flow: cada cena usa uma imagem parada com movimento de câmera.';
+      }
+      if (produceBtn) {
+        produceBtn.textContent = tkAnimation === 'flow' ? 'Produzir com Flow/Veo' : 'Produzir slideshow 9:16';
+      }
+    }
 
     function tkEsc(str) {
       return String(str || '')
@@ -977,7 +1009,7 @@
           throw new Error(p.error || 'A etapa terminou sem resultado');
         }
         if (Date.now() - t0 > 10 * 60 * 1000) {
-          throw new Error('Tempo esgotado (10 min). Confira a aba do Gemini.');
+          throw new Error('Tempo esgotado (10 min). Confira as abas do Gemini/Flow no Chrome.');
         }
       }
     }
@@ -1004,6 +1036,8 @@
             platform: 'tiktok',
             duration: tkDuration,
             link,
+            animation: tkAnimation,
+            flowAudio: document.getElementById('tkFlowAudio')?.checked !== false,
             images: images.map(({ b64, mime, name }) => ({ b64, mime, name }))
           })
         });
@@ -1114,7 +1148,11 @@
         await tkApi(`/api/projects/${id}/produce`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({})
+          body: JSON.stringify({
+            animation: tkAnimation || tkProject.animation || 'flow',
+            flowAudio: document.getElementById('tkFlowAudio')?.checked !== false,
+            music: true
+          })
         });
 
         for (;;) {
@@ -1148,6 +1186,7 @@
 
     tkRenderSlots();
     tkRenderDurations();
+    tkRenderAnimationMode();
   </script>
 </body>
 </html>

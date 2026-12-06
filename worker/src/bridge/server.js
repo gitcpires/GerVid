@@ -166,8 +166,10 @@ const server = http.createServer(async (req, res) => {
       const id = url.pathname.split('/')[2];
       const job = jobs.get(id);
       if (!job) return json(res, 404, { error: 'job desconhecido' });
-      // watchdog: se a extensão morreu no meio, libera o cliente em vez de travar
-      if (job.status === 'running' && job.startedAt && Date.now() - job.startedAt > 8 * 60 * 1000) {
+      // watchdog: se a extensão morreu no meio, libera o cliente em vez de travar.
+      // Gerações do Flow podem levar bem mais que os jobs comuns do Gemini.
+      const watchdogMs = job.type.startsWith('flow_') ? 20 * 60 * 1000 : 8 * 60 * 1000;
+      if (job.status === 'running' && job.startedAt && Date.now() - job.startedAt > watchdogMs) {
         job.status = 'error';
         job.error = 'A extensão não respondeu a tempo (job travado)';
         job.finishedAt = Date.now();
@@ -246,8 +248,12 @@ const server = http.createServer(async (req, res) => {
                   ? () => expandIdea(id, body.index ?? 0)
                   : () =>
                       produceProject(id, {
+                        animation: body.animation,
+                        flowAudio: body.flowAudio,
+                        flowProjectUrl: body.flowProjectUrl || '',
+                        flowMaxCreditsPerClip: body.flowMaxCreditsPerClip,
                         music: body.music !== false,
-                        musicVolume: typeof body.musicVolume === 'number' ? body.musicVolume : 0.32
+                        musicVolume: typeof body.musicVolume === 'number' ? body.musicVolume : undefined
                       });
 
           runningActions.set(id, action);

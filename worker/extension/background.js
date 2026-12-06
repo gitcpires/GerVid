@@ -2,8 +2,8 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.6.0';
-const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'open_url'].join(',');
+const VERSION = '0.7.0';
+const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_info', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -76,6 +76,36 @@ function patternMatches(url, pattern) {
   return new RegExp(`^${escaped}$`).test(url);
 }
 
+async function getFlowTab(projectUrl = '') {
+  const wantedId = String(projectUrl || '').match(/project\/([0-9a-fA-F-]{36})/)?.[1] || '';
+  const tabs = await chrome.tabs.query({ url: ['https://flow.google.com/*'] });
+  const usable = tabs.filter((t) => /\/project\/[0-9a-f-]{36}/i.test(t.url || ''));
+  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+
+  const choose = usable.find((t) => wantedId && (t.url || '').includes(wantedId))
+    || usable.find((t) => activeTab && t.id === activeTab.id)
+    || usable[0];
+
+  if (choose) {
+    await chrome.tabs.update(choose.id, { active: true });
+    if (choose.windowId != null) {
+      await chrome.windows.update(choose.windowId, { focused: true }).catch(() => {});
+    }
+    return choose.id;
+  }
+
+  if (activeTab && (activeTab.url || '').startsWith('https://flow.google.com/')) {
+    return activeTab.id;
+  }
+
+  const url = projectUrl && /^https:\/\/flow\.google\.com\//.test(projectUrl)
+    ? projectUrl
+    : 'https://flow.google.com/';
+  const tab = await chrome.tabs.create({ url, active: true });
+  await waitTabComplete(tab.id, 60000);
+  return tab.id;
+}
+
 async function runJob(job) {
   // Trabalhos do Gemini rodam no content script da aba (não morrem com o service worker).
   const GEMINI_TYPES = ['gemini_ask', 'gemini_ask_images', 'gemini_image', 'gemini_image_ref', 'gemini_read'];
@@ -88,6 +118,29 @@ async function runJob(job) {
     } catch {
       await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
       await sleep(600);
+      await chrome.tabs.sendMessage(tabId, msg);
+    }
+    return { ok: true, queued: true };
+  }
+
+  // Trabalhos do Flow rodam pelo content script da aba do projeto (executor MAIN).
+  const FLOW_TYPES = ['flow_animate', 'flow_info'];
+  if (FLOW_TYPES.includes(job.type)) {
+    const tabId = await getFlowTab(job.payload?.projectUrl || '');
+    await sleep(800 + Math.random() * 800);
+    const msg = { type: 'gv_job', job };
+    try {
+      await chrome.tabs.sendMessage(tabId, msg);
+    } catch {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          files: ['flow-trap.js', 'flow-main.js'],
+          world: 'MAIN'
+        });
+      } catch {}
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['flow-content.js'] });
+      await sleep(700);
       await chrome.tabs.sendMessage(tabId, msg);
     }
     return { ok: true, queued: true };

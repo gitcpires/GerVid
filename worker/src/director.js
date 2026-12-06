@@ -187,7 +187,15 @@ const EXT_BY_MIME = {
 };
 
 // Cria o projeto, salva as imagens de estilo (até 6) e devolve o registro.
-export function createProject({ platform = 'tiktok', duration = 60, link = '', images = [] }) {
+export function createProject({
+  platform = 'tiktok',
+  duration = 60,
+  link = '',
+  images = [],
+  animation = 'slideshow',
+  flowAudio = true,
+  flowProjectUrl = ''
+}) {
   const id = newId();
   const dir = ensureDir(projectDir(id));
   const styleDir = ensureDir(path.join(dir, 'style'));
@@ -208,6 +216,9 @@ export function createProject({ platform = 'tiktok', duration = 60, link = '', i
     platform,
     duration: Number(duration) || 60,
     link: String(link || '').trim(),
+    animation: animation === 'flow' ? 'flow' : 'slideshow',
+    flowAudio: flowAudio !== false,
+    flowProjectUrl: String(flowProjectUrl || '').trim(),
     styleImages: saved,
     status: 'novo',
     analysis: null,
@@ -478,21 +489,27 @@ export async function expandIdea(id, index) {
   const idea = project.ideas[Number(index)];
   if (!idea) throw new Error('Ideia inválida');
 
-  const sceneCount = Math.max(4, Math.round(project.duration / 5));
-  const words = Math.round(project.duration * 2.4);
+  const useFlow = project.animation === 'flow';
+  const sceneCount = useFlow
+    ? Math.max(3, Math.ceil(project.duration / 8))
+    : Math.max(4, Math.round(project.duration / 5));
+  const words = Math.round(project.duration * (useFlow ? 2.8 : 2.4));
+  const wordsPerScene = useFlow ? '18 a 24 palavras' : '10 a 18 palavras';
+  const sceneSeconds = useFlow ? '8 segundos' : '4 a 6 segundos';
+  const videoSeconds = useFlow ? '8 segundos' : '5 segundos';
 
   const prompt = [
     'Você é um diretor de vídeos virais para TikTok.',
-    `Aprofunde esta ideia em um roteiro completo de ${project.duration} segundos (${sceneCount} cenas de 4 a 6 segundos).`,
+    `Aprofunde esta ideia em um roteiro completo de ${project.duration} segundos (${sceneCount} cenas de ${sceneSeconds}).`,
     `Ideia escolhida: ${JSON.stringify(idea)}`,
     'Análise de estilo (use como regra fixa):',
     analysisSummary(project.analysis),
     'Regras:',
     `- Exatamente ${sceneCount} cenas.`,
-    `- Narração total de aproximadamente ${words} palavras (10 a 18 palavras por cena), em português do Brasil, tom de mistério/suspense.`,
+    `- Narração total de aproximadamente ${words} palavras (${wordsPerScene} por cena), em português do Brasil, tom de mistério/suspense.`,
     '- Mantenha EXATAMENTE o mesmo personagem (aparência, roupa, idade) e o mesmo cenário em todas as cenas.',
     '- IMAGEM é o prompt do primeiro quadro, em INGLÊS, cinematográfico e coerente com o estilo.',
-    '- VIDEO é o prompt do movimento de câmera e da ação, em INGLÊS, para animar esse primeiro quadro em 5 segundos no Veo/Flow.',
+    `- VIDEO é o prompt do movimento de câmera e da ação, em INGLÊS, para animar esse primeiro quadro em ${videoSeconds} no Veo/Flow. Descreva uma ação contínua, sem cortes.`,
     '- A história precisa de gancho nos primeiros 2 segundos, escalada e virada final.',
     'NÃO use JSON e NÃO use markdown. Responda APENAS no formato abaixo:',
     'TITULO: ...',
