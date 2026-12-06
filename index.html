@@ -1282,9 +1282,10 @@
           const isPreferred = preferred && preferred.profileId === p.profileId && (preferred.accountPath || '') === (p.accountPath || '');
           const low = p.credits != null && p.credits <= 30;
           const insufficient = p.credits != null && p.credits < minCredits;
-          const dot = insufficient ? 'bg-orange-500' : !online ? 'bg-zinc-600' : logged ? 'bg-emerald-500' : 'bg-amber-400';
-          const dotTitle = insufficient ? 'sem crédito suficiente (abaixo do mínimo)' : !online ? 'offline' : logged ? 'logado' : 'online — aguardando login no Flow';
-          const statusText = insufficient ? 'sem crédito suficiente' : !online ? 'offline' : logged ? 'logado' : 'online';
+          const hasCredits = p.credits != null;
+          const dot = insufficient ? 'bg-orange-500' : !online ? 'bg-zinc-600' : logged && hasCredits ? 'bg-emerald-500' : 'bg-amber-400';
+          const dotTitle = insufficient ? 'sem crédito suficiente (abaixo do mínimo)' : !online ? 'offline' : logged && hasCredits ? 'logado' : logged ? 'logado — aguardando consulta de saldo' : 'online — aguardando login no Flow';
+          const statusText = insufficient ? 'sem crédito suficiente' : !online ? 'offline' : logged ? (hasCredits ? 'logado' : 'logado · saldo não consultado') : 'online';
           return `
             <div class="flex items-center justify-between gap-2 bg-bg border ${isPreferred ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-border'} rounded-xl px-3 py-2">
               <div class="flex items-center gap-2 min-w-0">
