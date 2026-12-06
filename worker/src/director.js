@@ -314,18 +314,48 @@ export function parseAnalysis(text) {
     });
   }
 
-  if (!f.ESTILO && !f.CENARIO && !personagens.length) return null;
+  // A captura da aba às vezes devolve o próprio modelo do prompt ("ESTILO: textura...").
+  // Isso é placeholder, não análise: descarta para não envenenar ideias/travas de estilo.
+  const isPlaceholder = (value) => {
+    const t = deaccent(String(value || ''))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    return (
+      !t ||
+      t.includes('textura traco realismo') ||
+      t === 'ate 2 frases' ||
+      t === 'uma frase' ||
+      t.includes('como prender nos primeiros 2 segundos') ||
+      t.includes('o que nao copiar do video original')
+    );
+  };
+  const realPersonagens = personagens.filter((p) => {
+    const nome = deaccent(p.nome).toLowerCase();
+    const aparencia = deaccent(p.aparencia).toLowerCase();
+    return nome && nome !== 'nome' && aparencia !== 'aparencia';
+  });
+  const estiloOk = !isPlaceholder(f.ESTILO);
+  const cenarioOk = !isPlaceholder(f.CENARIO);
+
+  if ((!estiloOk && !cenarioOk && !realPersonagens.length) || (!f.ESTILO && !f.CENARIO && !personagens.length)) return null;
   return {
-    estiloVisual: f.ESTILO || '',
-    paleta: (f.PALETA || '').split(/[,;]/).map((p) => p.trim()).filter(Boolean),
-    iluminacao: f.ILUMINACAO || '',
-    personagens,
-    cenario: f.CENARIO || '',
-    tom: f.TOM || '',
-    ritmo: f.RITMO || '',
-    gancho: f.GANCHO || '',
-    regrasConsistencia: (f.CONSISTENCIA || '').split(';').map((r) => r.trim()).filter(Boolean),
-    evitar: f.EVITAR || ''
+    estiloVisual: estiloOk ? f.ESTILO || '' : '',
+    paleta: (f.PALETA || '')
+      .split(/[,;]/)
+      .map((p) => p.trim())
+      .filter((p) => p && !/^cor \d+$/i.test(p)),
+    iluminacao: isPlaceholder(f.ILUMINACAO) ? '' : f.ILUMINACAO || '',
+    personagens: realPersonagens,
+    cenario: cenarioOk ? f.CENARIO || '' : '',
+    tom: isPlaceholder(f.TOM) ? '' : f.TOM || '',
+    ritmo: isPlaceholder(f.RITMO) ? '' : f.RITMO || '',
+    gancho: isPlaceholder(f.GANCHO) ? '' : f.GANCHO || '',
+    regrasConsistencia: (f.CONSISTENCIA || '')
+      .split(';')
+      .map((r) => r.trim())
+      .filter((r) => r && !/^regra \d+$/i.test(r)),
+    evitar: isPlaceholder(f.EVITAR) ? '' : f.EVITAR || ''
   };
 }
 
@@ -397,7 +427,8 @@ export async function analyzeProject(id) {
     parsed = parseAnalysis(answer) || extractJson(answer);
     const usable =
       parsed &&
-      (parsed.estiloVisual || parsed.cenario) &&
+      ((parsed.estiloVisual && parsed.estiloVisual.length > 25) ||
+        (parsed.cenario && parsed.cenario.length > 20)) &&
       (parsed.cenario || parsed.personagens?.length);
     if (!usable) parsed = null;
   }

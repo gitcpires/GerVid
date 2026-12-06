@@ -45,6 +45,35 @@ function flowPrompt(scene, useFlowAudio) {
   return `${base} Vertical 9:16 cinematic animation, one continuous shot. Audio: ONLY one consistent adult male Brazilian Portuguese narrator voice-over (off-screen) speaks clearly and naturally, exactly this line and nothing else: "${line}". The on-screen character keeps the mouth completely closed and still for the whole clip (no talking, no singing, no lip-sync, no mouth movement), even while the narrator speaks. No other voices.`;
 }
 
+// Diretiva de meio: copiar o meio da referência (2D, pixel art, 3D, musical...),
+// nunca cair no fotorealismo por padrão.
+function mediumLock(project) {
+  const a = project.analysis || {};
+  const scriptText = (project.script?.cenas || [])
+    .map((c) => `${c.imagemPrompt || ''} ${c.videoPrompt || ''}`)
+    .join(' ');
+  const text = JSON.stringify({
+    estilo: a.estiloVisual || '',
+    tom: a.tom || '',
+    cenario: a.cenario || '',
+    ritmo: a.ritmo || '',
+    scriptText
+  }).toLowerCase();
+  if (/pixel/.test(text)) {
+    return 'MEDIUM LOCK: exact same pixel art style as the reference, visible square pixels. NOT photorealistic.';
+  }
+  if (/\b2d\b|ilustra|cartoon|desenho|flat illustration/.test(text)) {
+    return 'MEDIUM LOCK: exact same flat 2D illustration/animation style as the reference, bold outlines, flat colors. NOT photorealistic, NOT real people.';
+  }
+  if (/\b3d\b|animaç|animaçã|animacao|pixar/.test(text)) {
+    return 'MEDIUM LOCK: exact same stylized 3D animation movie style as the reference, soft 3D render, rounded features. NOT photorealistic, NOT real people, no live action.';
+  }
+  if (/live action|pessoa real|filmado|gravaçãoreal/.test(text)) {
+    return 'MEDIUM LOCK: exact same live action / photorealistic medium as the reference.';
+  }
+  return 'MEDIUM LOCK: match the reference medium exactly (2D, pixel art, 3D animation, live action or musical). Do NOT default to photorealism or real people unless the reference is live action.';
+}
+
 // Travas de consistência repetidas em todos os prompts: mesmo personagem e
 // mesmo estilo visual do primeiro ao último quadro (o personagem não muda).
 function buildLocks(project) {
@@ -67,6 +96,7 @@ function buildLocks(project) {
   if (a.regrasConsistencia?.length) {
     parts.push(`CONSISTENCY RULES: ${a.regrasConsistencia.join('; ')}`);
   }
+  parts.push(mediumLock(project));
   // Trava de movimento/objetos: reduz boca mexendo com a narração e objetos sumindo/duplicando.
   parts.push(
     'MOTION LOCK: stable framing, only very slow gentle camera movement and one simple continuous action. ' +

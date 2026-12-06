@@ -23,6 +23,36 @@ function fileReady(file, minBytes = 5000) {
   }
 }
 
+// Diretiva de meio a partir da análise: o avatar deve nascer no MESMO meio
+// do vídeo (2D, pixel art, 3D, musical...), nunca virar foto/pessoa real por padrão.
+function mediumDirective(project) {
+  const a = project.analysis || {};
+  const scriptText = (project.script?.cenas || [])
+    .map((c) => `${c.imagemPrompt || ''} ${c.videoPrompt || ''}`)
+    .join(' ');
+  const text = JSON.stringify({
+    estilo: a.estiloVisual || '',
+    tom: a.tom || '',
+    cenario: a.cenario || '',
+    ritmo: a.ritmo || '',
+    scriptText
+  }).toLowerCase();
+
+  if (/pixel/.test(text)) {
+    return 'Exact same medium as the reference: pixel art, visible square pixels, retro sprite look. NOT photorealistic.';
+  }
+  if (/\b2d\b|ilustra|cartoon|desenho|flat illustration/.test(text)) {
+    return 'Exact same medium as the reference: flat 2D illustration/animation, bold outlines, flat colors. NOT photorealistic, NOT a real person.';
+  }
+  if (/\b3d\b|animaç|animaçã|animacao|pixar/.test(text)) {
+    return 'Exact same medium as the reference: stylized 3D animation movie look, soft 3D render, rounded features. NOT photorealistic, NOT a real person/child, no live action.';
+  }
+  if (/live action|pessoa real|filmado|gravaçãoreal/.test(text)) {
+    return 'Exact same medium as the reference: live action / photorealistic.';
+  }
+  return 'Match the reference medium exactly (2D illustration, pixel art, 3D animation, live action or musical style). Do NOT default to photorealism or a real person/child unless the reference is live action.';
+}
+
 function styleLock(project) {
   const a = project.analysis || {};
   const bits = [
@@ -79,7 +109,7 @@ export async function generateProjectAvatars(id, { force = false } = {}) {
         `Vertical 9:16 character portrait, head and shoulders, facing the camera, plain background.`,
         `Fictional character: ${nome}. ${descricao}`,
         'This is a NEW fictional character inspired only by the story role and the visual style: clearly different face, different hairstyle and hair color, different outfit and outfit colors from the reference person. Do not copy the original person\'s likeness or identity.',
-        'Match the reference medium exactly (2D illustration, pixel art, 3D animation, live action or musical style, as described in the style lock).',
+        mediumDirective(project),
         lock,
         'Same exact face, hair, age and clothes as described in this portrait. Mouth closed, calm expression. Clean character reference sheet style, no text.'
       ].filter(Boolean).join(' ');
