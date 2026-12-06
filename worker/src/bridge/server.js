@@ -15,7 +15,7 @@ import {
 import { geminiApiConfigured } from '../analyze.js';
 import { produceProject } from '../produce.js';
 import { approveProjectAvatar, generateProjectAvatars } from '../avatars.js';
-import { AVATARS_DIR, PROJECTS_DIR } from '../config.js';
+import { AVATARS_DIR, PROJECTS_DIR, WORKER_ROOT } from '../config.js';
 import { slugify } from '../util.js';
 
 const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
@@ -23,7 +23,21 @@ const jobs = new Map();
 const runningActions = new Map(); // projectId -> etapa em andamento
 let lastPollAt = 0;
 const pollers = new Map(); // chave perfil|versão -> {version, profileId, at}
-const profilesRegistry = new Map(); // profileId -> {account, credits, projectId, modelo, updatedAt}
+const profilesRegistry = new Map(); // perfil|sessão -> {profileId, accountPath, account, credits, projectId, modelo, updatedAt}
+
+// Conta preferencial escolhida manualmente no painel (null = automático: maior crédito).
+const ACCOUNTS_PREF_FILE = path.join(WORKER_ROOT, 'accounts.json');
+let preferredAccount = null;
+try {
+  preferredAccount = JSON.parse(fs.readFileSync(ACCOUNTS_PREF_FILE, 'utf8')) || null;
+} catch {
+  preferredAccount = null;
+}
+function savePreferredAccount() {
+  try {
+    fs.writeFileSync(ACCOUNTS_PREF_FILE, JSON.stringify(preferredAccount, null, 2), 'utf8');
+  } catch {}
+}
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json' });
@@ -92,24 +106,46 @@ function newestActiveVersion() {
 }
 
 function listProfiles() {
-  const map = new Map();
+  const pollerByProfile = new Map();
   for (const p of pollers.values()) {
     if (Date.now() - p.at > 15000) continue;
-    map.set(p.profileId, { profileId: p.profileId, version: p.version, lastSeenAt: p.at });
+    const prev = pollerByProfile.get(p.profileId);
+    if (!prev || p.at > prev.at) pollerByProfile.set(p.profileId, p);
   }
-  for (const [pid, reg] of profilesRegistry.entries()) {
-    const existing = map.get(pid) || { profileId: pid, version: reg.version || '', lastSeenAt: 0 };
-    map.set(pid, {
-      ...existing,
+
+  const rows = new Map();
+  for (const reg of profilesRegistry.values()) {
+    const poller = pollerByProfile.get(reg.profileId);
+    const key = `${reg.profileId}|${reg.accountPath || ''}`;
+    rows.set(key, {
+      profileId: reg.profileId,
+      accountPath: reg.accountPath || '',
+      version: reg.version || poller?.version || '',
       account: reg.account || '',
       credits: reg.credits ?? null,
       projectId: reg.projectId || '',
       modelo: reg.modelo || '',
       updatedAt: reg.updatedAt || 0,
-      lastSeenAt: existing.lastSeenAt || reg.updatedAt || 0
+      lastSeenAt: poller?.at || reg.updatedAt || 0
     });
   }
-  return [...map.values()].sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+  for (const p of pollerByProfile.values()) {
+    const hasRow = [...rows.values()].some((r) => r.profileId === p.profileId);
+    if (!hasRow) {
+      rows.set(`${p.profileId}|`, {
+        profileId: p.profileId,
+        accountPath: '',
+        version: p.version,
+        account: '',
+        credits: null,
+        projectId: '',
+        modelo: '',
+        updatedAt: 0,
+        lastSeenAt: p.at
+      });
+    }
+  }
+  return [...rows.values()].sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
 }
 
 function readBody(req) {
@@ -162,6 +198,7 @@ const server = http.createServer(async (req, res) => {
         extensionConnected,
         activeVersions,
         profiles: listProfiles(),
+        preferredAccount,
         lastPollAt,
         geminiApiConfigured: geminiApiConfigured(),
         textProvider: geminiApiConfigured() ? 'api-local' : 'extensao'
@@ -229,8 +266,10 @@ const server = http.createServer(async (req, res) => {
 
       // Aprende conta/créditos do perfil que respondeu ao flow_info (pool de contas).
       if (job.type === 'flow_info' && body.ok && body.data && job.claimedBy) {
-        profilesRegistry.set(job.claimedBy, {
+        const accountPath = body.data.conta || '';
+        profilesRegistry.set(`${job.claimedBy}|${accountPath}`, {
           profileId: job.claimedBy,
+          accountPath,
           version: job.claimedVersion || '',
           account: body.data.email || body.data.conta || '',
           credits: body.data.creditos ?? null,
@@ -260,8 +299,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/register' && req.method === 'POST') {
       const body = await readBody(req);
       const pid = body.profileId || body.version || 'unknown';
-      profilesRegistry.set(pid, {
+      const accountPath = body.accountPath || '';
+      profilesRegistry.set(`${pid}|${accountPath}`, {
         profileId: pid,
+        accountPath,
         version: body.version || '',
         account: body.account || '',
         credits: body.credits ?? null,
@@ -270,6 +311,20 @@ const server = http.createServer(async (req, res) => {
         updatedAt: Date.now()
       });
       return json(res, 200, { ok: true });
+    }
+
+    // Lista de contas da pool + conta preferencial escolhida no painel.
+    if (url.pathname === '/api/accounts' && req.method === 'GET') {
+      return json(res, 200, { profiles: listProfiles(), preferredAccount });
+    }
+
+    if (url.pathname === '/api/accounts/prefer' && req.method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      preferredAccount = body.profileId
+        ? { profileId: body.profileId, accountPath: body.accountPath || '' }
+        : null;
+      savePreferredAccount();
+      return json(res, 200, { preferredAccount, profiles: listProfiles() });
     }
 
     // Abre a tela de login do Google (Adicionar conta) num perfil da extensão.

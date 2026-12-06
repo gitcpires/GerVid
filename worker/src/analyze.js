@@ -361,19 +361,45 @@ export async function pickFlowProfile({ excludeProfile = '', aspectRatio = '9:16
     profiles = await getFlowProfiles();
   } catch {}
 
+  // Conta preferencial escolhida manualmente no painel tem prioridade.
+  let preferred = null;
+  try {
+    const r = await fetch(`${BRIDGE}/api/accounts`, { signal: AbortSignal.timeout(5000) });
+    preferred = (await r.json())?.preferredAccount || null;
+  } catch {}
+
   const now = Date.now();
   const candidates = (profiles || [])
     .filter((p) => p.profileId && p.profileId !== excludeProfile && (!p.lastSeenAt || now - p.lastSeenAt < 15000))
     .sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
 
-  const attempts = [...candidates.map((p) => p.profileId), ''];
-  for (const profileId of attempts) {
+  const attempts = [];
+  const seen = new Set();
+  const pushAttempt = (profileId, accountPath) => {
+    const key = `${profileId || ''}|${accountPath || ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    attempts.push({ profileId: profileId || '', accountPath: accountPath || '' });
+  };
+  if (preferred?.profileId && preferred.profileId !== excludeProfile) {
+    pushAttempt(preferred.profileId, preferred.accountPath || '');
+  }
+  for (const p of candidates) pushAttempt(p.profileId, p.accountPath || '');
+  pushAttempt('', '');
+
+  for (const att of attempts) {
     try {
-      const info = await getFlowInfo({ projectUrl, aspectRatio, maxCreditsPerClip, profileId });
+      const info = await getFlowInfo({
+        projectUrl,
+        aspectRatio,
+        maxCreditsPerClip,
+        profileId: att.profileId,
+        accountPath: att.accountPath
+      });
       if (info?.ok && info.projeto && info.modelo) {
         const need = info.modelo.custoMinimo ?? 0;
         if (info.creditos == null || info.creditos >= need) {
-          return { profileId: profileId || null, info };
+          return { profileId: att.profileId || null, accountPath: info.conta || att.accountPath || '', info };
         }
       }
     } catch {}

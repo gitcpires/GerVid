@@ -2,6 +2,7 @@ node_modules/
 worker/output/
 worker/projects/
 worker/avatars/
+worker/accounts.json
 worker/.env
 .env
 *.log

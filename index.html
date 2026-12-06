@@ -1133,33 +1133,73 @@
       const box = document.getElementById('tkAccountsList');
       if (!box) return;
       try {
-        const h = await tkApi('/health');
-        const profiles = h.profiles || [];
+        const d = await tkApi('/api/accounts');
+        const profiles = d.profiles || [];
+        const preferred = d.preferredAccount || null;
         if (!profiles.length) {
           box.innerHTML = '<p class="text-[11px] text-zinc-500">Nenhum perfil com a extensão online. Abra o Chrome com o GerVid Bridge e uma aba do Flow.</p>';
           return;
         }
         const now = Date.now();
-        box.innerHTML = profiles.map((p) => {
+        const modeLine = preferred
+          ? `<p class="text-[10px] text-zinc-400">Manual: usando a conta marcada. <button type="button" onclick="tkUseAutoAccount()" class="tk-pressable text-orange-400 font-semibold underline">Voltar ao automático (maior crédito)</button></p>`
+          : '<p class="text-[10px] text-zinc-400">Automático: o sistema usa primeiro a conta com mais créditos.</p>';
+        box.innerHTML = modeLine + profiles.map((p) => {
           const online = p.lastSeenAt && now - p.lastSeenAt < 15000;
           const label = p.account || `Perfil ${String(p.profileId).slice(0, 8)}…`;
           const credits = p.credits == null ? 'créditos ?' : `${p.credits} créditos`;
+          const isPreferred = preferred && preferred.profileId === p.profileId && (preferred.accountPath || '') === (p.accountPath || '');
+          const low = p.credits != null && p.credits <= 30;
           return `
-            <div class="flex items-center justify-between gap-2 bg-bg border border-border rounded-xl px-3 py-2">
+            <div class="flex items-center justify-between gap-2 bg-bg border ${isPreferred ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-border'} rounded-xl px-3 py-2">
               <div class="min-w-0">
-                <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}</p>
-                <p class="text-[10px] ${online ? 'text-emerald-400' : 'text-zinc-500'}">${online ? 'online' : 'offline'} · ${credits}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}</p>
+                <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}${p.accountPath ? ` <span class="text-zinc-500 font-normal">${tkEsc(p.accountPath)}</span>` : ''}</p>
+                <p class="text-[10px] ${online ? 'text-emerald-400' : 'text-zinc-500'}">${online ? 'online' : 'offline'} · <span class="${low ? 'text-amber-400 font-semibold' : ''}">${credits}</span>${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}</p>
               </div>
-              <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')"
-                class="tk-pressable shrink-0 px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
-                ＋ conta
-              </button>
+              <div class="flex shrink-0 gap-1.5">
+                <button type="button" ${isPreferred ? 'disabled' : `onclick="tkPreferAccount('${tkEsc(p.profileId)}', '${tkEsc(p.accountPath || '')}')"`}
+                  class="tk-pressable px-2 py-1 rounded-lg text-[10px] font-semibold border ${isPreferred ? 'bg-emerald-600 border-emerald-500 text-white' : 'bg-orange-600 hover:bg-orange-500 border-orange-500 text-white'}">
+                  ${isPreferred ? 'Em uso ✓' : 'Usar esta'}
+                </button>
+                <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')"
+                  class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
+                  ＋ conta
+                </button>
+              </div>
             </div>`;
         }).join('');
       } catch {
         box.innerHTML = '<p class="text-[11px] text-zinc-500">Ponte offline. Inicie com: npm run bridge (na pasta worker).</p>';
       }
     }
+
+    window.tkPreferAccount = async function (profileId, accountPath) {
+      try {
+        await tkApi('/api/accounts/prefer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId, accountPath: accountPath || '' })
+        });
+        tkSetStatus('Conta preferencial definida. As próximas gerações a usarão primeiro (se tiver créditos).', 'ok');
+        tkLoadAccounts();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
+    window.tkUseAutoAccount = async function () {
+      try {
+        await tkApi('/api/accounts/prefer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId: '' })
+        });
+        tkSetStatus('Modo automático: o sistema usa a conta com mais créditos.', 'ok');
+        tkLoadAccounts();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
 
     window.tkAddAccount = async function (profileId) {
       try {
