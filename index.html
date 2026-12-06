@@ -94,6 +94,7 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+        <button type="button" id="tkAutoToggle" onclick="tkToggleAuto()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-emerald-600 border border-emerald-500 text-[11px] font-semibold text-white">Automático: LIGADO</button>
         <button type="button" id="tkAuthBtn" onclick="tkAuthToggle()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border font-semibold text-zinc-200">Entrar com Google</button>
         <span id="tkAuthEmail" class="truncate"></span>
         <label class="ml-auto flex items-center gap-1.5">Crédito mínimo (automático):
@@ -1224,6 +1225,44 @@
       else tkSetStatus('Login do Firebase indisponível agora. O painel continua funcionando localmente.', 'erro');
     };
 
+    // Interruptor Automático: LIGADO = maior crédito (acima do mínimo);
+    // DESLIGADO = manual, vale a conta marcada com "Usar esta".
+    window.tkToggleAuto = async function () {
+      try {
+        const d = await tkApi('/api/accounts');
+        const currentlyAuto = !d.preferredAccount;
+        if (currentlyAuto) {
+          const min = d.minCredits ?? 20;
+          const profiles = d.profiles || [];
+          const eligible = profiles
+            .filter((p) => p.credits != null && p.credits >= min)
+            .sort((a, b) => b.credits - a.credits);
+          const best = eligible[0] || profiles.find((p) => p.account) || profiles[0];
+          if (!best) {
+            tkSetStatus('Nenhuma conta disponível para o modo manual.', 'erro');
+            return;
+          }
+          await tkApi('/api/accounts/prefer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profileId: best.profileId, accountPath: best.accountPath || '' })
+          });
+          tkSetStatus(`Automático desligado. Conta manual: ${best.account || best.profileId}. Clique em "Usar esta" noutra conta para trocar.`, 'ok');
+        } else {
+          await tkApi('/api/accounts/prefer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profileId: '' })
+          });
+          tkSetStatus('Automático ligado: o sistema usa a conta com mais créditos (acima do mínimo).', 'ok');
+        }
+        if (window.__tkSaveSettings) window.__tkSaveSettings();
+        tkLoadAccounts();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
     window.tkSaveMinCredits = async function () {
       const el = document.getElementById('tkMinCredits');
       const value = Math.max(0, Math.floor(Number(el?.value) || 0));
@@ -1250,6 +1289,12 @@
         const minCredits = d.minCredits ?? 20;
         const minInput = document.getElementById('tkMinCredits');
         if (minInput && document.activeElement !== minInput) minInput.value = String(minCredits);
+        const autoBtn = document.getElementById('tkAutoToggle');
+        if (autoBtn) {
+          autoBtn.textContent = preferred ? 'Automático: DESLIGADO' : 'Automático: LIGADO';
+          autoBtn.className = 'tk-pressable px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ' +
+            (preferred ? 'bg-zinc-800 border-border text-zinc-300' : 'bg-emerald-600 border-emerald-500 text-white');
+        }
 
         const aliases = tkGetAliases();
         const now = Date.now();
