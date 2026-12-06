@@ -370,7 +370,7 @@ const server = http.createServer(async (req, res) => {
             });
           }
           let body = {};
-          if (action === 'expand' || action === 'produce') body = await readBody(req);
+          if (action === 'expand' || action === 'produce' || action === 'avatars') body = await readBody(req);
           const job =
             action === 'analyze'
               ? () => analyzeProject(id)
@@ -379,7 +379,7 @@ const server = http.createServer(async (req, res) => {
                 : action === 'expand'
                   ? () => expandIdea(id, body.index ?? 0)
                   : action === 'avatars'
-                    ? () => generateProjectAvatars(id)
+                    ? () => generateProjectAvatars(id, { force: body.force === true })
                     : () =>
                       produceProject(id, {
                         animation: body.animation,

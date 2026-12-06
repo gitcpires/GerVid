@@ -162,7 +162,7 @@
               Criar avatares no Flow
             </button>
           </div>
-          <p class="text-[10px] text-zinc-500">Gera um retrato fiel de cada personagem **no estilo do vídeo** (2D, pixel art, animação, musical…). Aprovados viram referência fixa em todas as cenas.</p>
+          <p class="text-[10px] text-zinc-500">Gera um retrato de cada personagem **no estilo do vídeo** (2D, pixel art, animação, musical…), mas com aparência **diferente da pessoa original**. Aprovados viram referência fixa em todas as cenas.</p>
           <div id="tkAvatarPreviews" class="grid grid-cols-3 gap-2"></div>
         </div>
         <textarea id="tkScript" rows="8"
@@ -1338,7 +1338,11 @@
       tkSetStatus('Criando o retrato de cada personagem no estilo do vídeo...');
       try {
         const before = tkProject.avatarsGeneratedAt || '';
-        await tkApi(`/api/projects/${id}/avatars`, { method: 'POST' });
+        await tkApi(`/api/projects/${id}/avatars`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: true })
+        });
         const t0 = Date.now();
         for (;;) {
           await new Promise((r) => setTimeout(r, 3000));

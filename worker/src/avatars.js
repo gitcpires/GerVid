@@ -33,7 +33,7 @@ function styleLock(project) {
   return bits.length ? `STYLE LOCK (keep this exact visual style): ${bits.join('. ')}` : '';
 }
 
-export async function generateProjectAvatars(id) {
+export async function generateProjectAvatars(id, { force = false } = {}) {
   const project = getProject(id);
   // Limpa erro/status travados de uma tentativa anterior (o painel lê isso ao acompanhar).
   project.error = null;
@@ -69,13 +69,19 @@ export async function generateProjectAvatars(id) {
     };
     saveProject(project);
 
+    if (force && fs.existsSync(file)) {
+      fs.rmSync(file, { force: true });
+      if (previous[i]) previous[i].approved = false;
+    }
+
     if (!fileReady(file)) {
       const prompt = [
         `Vertical 9:16 character portrait, head and shoulders, facing the camera, plain background.`,
         `Fictional character: ${nome}. ${descricao}`,
+        'This is a NEW fictional character inspired only by the story role and the visual style: clearly different face, different hairstyle and hair color, different outfit and outfit colors from the reference person. Do not copy the original person\'s likeness or identity.',
         'Match the reference medium exactly (2D illustration, pixel art, 3D animation, live action or musical style, as described in the style lock).',
         lock,
-        'Same exact face, hair, age and clothes as described. Mouth closed, calm expression. Clean character reference sheet style, no text.'
+        'Same exact face, hair, age and clothes as described in this portrait. Mouth closed, calm expression. Clean character reference sheet style, no text.'
       ].filter(Boolean).join(' ');
 
       let generated;
