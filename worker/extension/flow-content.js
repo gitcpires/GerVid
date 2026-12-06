@@ -50,18 +50,28 @@ async function execute(job) {
     return { ok: false, error: `comando do Flow desconhecido: ${job.type}` };
   }
 
-  const ping = await callMain('ping', {}, 5000);
-  if (!ping.ok) {
+  // Descobre em qual transporte o executor MAIN desta aba responde
+  // (CustomEvent no DOM ou window.postMessage) antes de enviar o trabalho.
+  let transport = null;
+  if ((await callMain('ping', {}, 3000, 'event')).ok) transport = 'event';
+  else if ((await callMain('ping', {}, 3000, 'post')).ok) transport = 'post';
+
+  if (!transport) {
     return {
       ok: false,
       error: 'O executor do Flow não respondeu nesta aba. Recarregue a aba do projeto do Flow (o trap precisa nascer no carregamento) e tente de novo.'
     };
   }
 
-  return callMain(job.type, job.payload || {}, job.type === 'flow_info' ? 90 * 1000 : 15 * 60 * 1000);
+  return callMain(
+    job.type,
+    job.payload || {},
+    job.type === 'flow_info' ? 90 * 1000 : 15 * 60 * 1000,
+    transport
+  );
 }
 
-function callMain(action, payload, timeoutMs = 15 * 60 * 1000) {
+function callMain(action, payload, timeoutMs = 15 * 60 * 1000, transport = 'event') {
   return new Promise((resolve) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const timeout = setTimeout(() => {
@@ -71,19 +81,37 @@ function callMain(action, payload, timeoutMs = 15 * 60 * 1000) {
 
     function cleanup() {
       clearTimeout(timeout);
-      window.removeEventListener('message', onMessage);
+      window.removeEventListener('message', onWindowMessage);
+      document.removeEventListener('gervid-flow-response', onDocumentMessage);
     }
 
-    function onMessage(e) {
-      if (e.source !== window || e.origin !== location.origin) return;
-      const data = e.data || {};
-      if (data.gervidFlowBridge !== FLOW_BRIDGE_PROTOCOL || data.id !== id) return;
+    function finish(data) {
       cleanup();
       if (data.kind === 'result') resolve({ ok: true, data: data.result });
       else resolve({ ok: false, error: data.error || 'Erro no executor do Flow.' });
     }
 
-    window.addEventListener('message', onMessage);
-    window.postMessage({ gervidFlowBridge: FLOW_BRIDGE_PROTOCOL, kind: 'request', id, action, payload }, location.origin);
+    function onWindowMessage(e) {
+      if (e.source !== window || e.origin !== location.origin) return;
+      const data = e.data || {};
+      if (data.gervidFlowBridge !== FLOW_BRIDGE_PROTOCOL || data.id !== id) return;
+      finish(data);
+    }
+
+    function onDocumentMessage(e) {
+      const data = e.detail || {};
+      if (data.gervidFlowBridge !== FLOW_BRIDGE_PROTOCOL || data.id !== id) return;
+      finish(data);
+    }
+
+    if (transport === 'event') {
+      document.addEventListener('gervid-flow-response', onDocumentMessage);
+      document.dispatchEvent(new CustomEvent('gervid-flow-request', {
+        detail: { gervidFlowBridge: FLOW_BRIDGE_PROTOCOL, id, action, payload }
+      }));
+    } else {
+      window.addEventListener('message', onWindowMessage);
+      window.postMessage({ gervidFlowBridge: FLOW_BRIDGE_PROTOCOL, kind: 'request', id, action, payload }, location.origin);
+    }
   });
 }

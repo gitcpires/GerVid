@@ -448,21 +448,40 @@
     return { ok: true, ...base, projeto: proj, creditos, modelo, erro };
   }
 
-  window.__gervidFlowBridgeV1 = { protocol: BRIDGE_PROTOCOL };
+  window.__gervidFlowBridgeV1 = { protocol: BRIDGE_PROTOCOL, version: 2 };
 
-  window.addEventListener('message', async (e) => {
+  async function handleRequest(data, respond) {
+    const { id, action, payload } = data || {};
+    try {
+      if (action === 'ping') return respond('result', { result: { pong: true, href: location.href, ...info() } });
+      if (action === 'flow_info') return respond('result', { result: await getInfo(payload || {}) });
+      if (action === 'flow_animate') return respond('result', { result: await animate(payload || {}) });
+      return respond('error', { error: `Ação do Flow desconhecida: ${action}` });
+    } catch (err) {
+      return respond('error', { error: String(err?.message || err) });
+    }
+  }
+
+  // Transporte 1: window.postMessage (content script isolado -> MAIN)
+  window.addEventListener('message', (e) => {
     if (e.source !== window || e.origin !== location.origin) return;
     const data = e.data || {};
     if (data.gervidFlowBridge !== BRIDGE_PROTOCOL || data.kind !== 'request') return;
-    const { id, action, payload } = data;
-    const send = (kind, body) => window.postMessage({ gervidFlowBridge: BRIDGE_PROTOCOL, kind, id, ...body }, location.origin);
-    try {
-      if (action === 'ping') return send('result', { result: { pong: true, href: location.href, ...info() } });
-      if (action === 'flow_info') return send('result', { result: await getInfo(payload || {}) });
-      if (action === 'flow_animate') return send('result', { result: await animate(payload || {}) });
-      return send('error', { error: `Ação do Flow desconhecida: ${action}` });
-    } catch (err) {
-      return send('error', { error: String(err?.message || err) });
-    }
+    const respond = (kind, body) =>
+      window.postMessage({ gervidFlowBridge: BRIDGE_PROTOCOL, kind, id: data.id, ...body }, location.origin);
+    handleRequest(data, respond);
+  });
+
+  // Transporte 2: CustomEvent no DOM (o DOM é compartilhado entre os mundos;
+  // usado quando o postMessage entre mundos não é entregue).
+  document.addEventListener('gervid-flow-request', (e) => {
+    const data = e.detail || {};
+    if (!data.id || !data.action) return;
+    const respond = (kind, body) => {
+      document.dispatchEvent(new CustomEvent('gervid-flow-response', {
+        detail: { gervidFlowBridge: BRIDGE_PROTOCOL, kind, id: data.id, ...body }
+      }));
+    };
+    handleRequest(data, respond);
   });
 })();

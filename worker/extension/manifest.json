@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GerVid Bridge",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Ponte local do worker GerVid com o seu Chrome (Gemini, Flow e YouTube) de forma humanizada.",
   "permissions": ["tabs", "scripting", "alarms", "storage"],
   "host_permissions": [
