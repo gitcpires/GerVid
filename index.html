@@ -1285,7 +1285,7 @@
                 <span class="w-2.5 h-2.5 rounded-full shrink-0 ${dot}" title="${dotTitle}"></span>
                 <div class="min-w-0">
                   <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}${p.accountPath ? ` <span class="text-zinc-500 font-normal">${tkEsc(p.accountPath)}</span>` : ''}</p>
-                  <p class="text-[10px] text-zinc-500 truncate">${logged ? 'logado' : online ? 'online' : 'offline'}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}</p>
+                  <p class="text-[10px] text-zinc-500 truncate">${logged ? 'logado' : online ? 'online' : 'offline'} · ${p.credits == null ? 'créditos ?' : `${p.credits} créditos`}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}${p.projectId ? ` · projeto ${tkEsc(String(p.projectId).slice(0, 8))}…` : ''}</p>
                 </div>
               </div>
               <div class="flex items-center shrink-0 gap-1.5">
@@ -1296,6 +1296,10 @@
                 </button>
                 <button type="button" onclick="tkRenameProfile('${tkEsc(key)}')" title="Renomear perfil"
                   class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">✎</button>
+                <button type="button" onclick="tkRemoveAccount('${tkEsc(p.profileId)}', '${tkEsc(p.accountPath || '')}')" title="Remover esta conta da lista"
+                  class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-red-300">
+                  Excluir
+                </button>
                 <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')" title="Adicionar outra conta Google neste perfil"
                   class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
                   ＋ conta
@@ -1356,6 +1360,21 @@
           await tkLoadAccounts();
           if (tries >= 6) clearInterval(iv);
         }, 5000);
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
+    window.tkRemoveAccount = async function (profileId, accountPath) {
+      if (!window.confirm('Remover esta conta da lista? Isso não faz logout do Google; para tirar de vez, desative a extensão neste perfil.')) return;
+      try {
+        await tkApi('/api/accounts/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId, accountPath: accountPath || '' })
+        });
+        tkSetStatus('Conta removida da lista.', 'ok');
+        tkLoadAccounts();
       } catch (e) {
         tkSetStatus(e.message, 'erro');
       }
@@ -1793,7 +1812,7 @@
     tkRenderAnimationMode();
     tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
     tkLoadAvatars();
-    tkLoadAccounts();
+    tkRefreshBalances();
   </script>
 </body>
 </html>

@@ -24,6 +24,8 @@ const runningActions = new Map(); // projectId -> etapa em andamento
 let lastPollAt = 0;
 const pollers = new Map(); // chave perfil|versão -> {version, profileId, at}
 const profilesRegistry = new Map(); // perfil|sessão -> {profileId, accountPath, account, credits, projectId, modelo, updatedAt}
+const removedAccounts = new Set(); // chaves perfil|sessão excluídas manualmente no painel
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Conta preferencial (null = automático) + crédito mínimo do automático (padrão 20).
 const ACCOUNTS_PREF_FILE = path.join(WORKER_ROOT, 'accounts.json');
@@ -154,7 +156,17 @@ function listProfiles() {
       });
     }
   }
-  return [...rows.values()].sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+  const all = [...rows.values()];
+  const hasUuidProfile = all.some((r) => UUID_RE.test(r.profileId));
+  return all
+    .filter((r) => {
+      const key = `${r.profileId}|${r.accountPath || ''}`;
+      if (removedAccounts.has(key)) return false;
+      // Perfil fantasma: extensão antiga sem profileId (profileId == versão).
+      if (hasUuidProfile && r.profileId === r.version && !UUID_RE.test(r.profileId)) return false;
+      return true;
+    })
+    .sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
 }
 
 function readBody(req) {
@@ -277,6 +289,7 @@ const server = http.createServer(async (req, res) => {
       // Aprende conta/créditos do perfil que respondeu ao flow_info (pool de contas).
       if (job.type === 'flow_info' && body.ok && body.data && job.claimedBy) {
         const accountPath = body.data.conta || '';
+        removedAccounts.delete(`${job.claimedBy}|${accountPath}`);
         profilesRegistry.set(`${job.claimedBy}|${accountPath}`, {
           profileId: job.claimedBy,
           accountPath,
@@ -335,6 +348,28 @@ const server = http.createServer(async (req, res) => {
         : null;
       saveAccountsState();
       return json(res, 200, { preferredAccount, minCredits, profiles: listProfiles() });
+    }
+
+    // Remove uma conta/perfil da pool (não faz logout do Google; só limpa a lista).
+    if (url.pathname === '/api/accounts/remove' && req.method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const pid = String(body.profileId || '');
+      const ap = String(body.accountPath || '');
+      if (!pid) return json(res, 400, { error: 'profileId obrigatório' });
+      if (ap) {
+        removedAccounts.add(`${pid}|${ap}`);
+        profilesRegistry.delete(`${pid}|${ap}`);
+      } else {
+        removedAccounts.add(`${pid}|`);
+        for (const key of [...profilesRegistry.keys()]) {
+          if (key.startsWith(`${pid}|`)) profilesRegistry.delete(key);
+        }
+      }
+      if (preferredAccount && preferredAccount.profileId === pid && (!ap || (preferredAccount.accountPath || '') === ap)) {
+        preferredAccount = null;
+        saveAccountsState();
+      }
+      return json(res, 200, { ok: true, profiles: listProfiles(), preferredAccount, minCredits });
     }
 
     if (url.pathname === '/api/accounts/min-credits' && req.method === 'POST') {
