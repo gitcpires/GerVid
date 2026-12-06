@@ -117,10 +117,10 @@
         <input id="tkLink" type="url" placeholder="Cole o link do YouTube de referência"
           class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
 
-        <details id="tkRefsDetails" open class="bg-bg border border-border rounded-xl px-3 py-2">
+        <details id="tkRefsDetails" class="bg-bg border border-border rounded-xl px-3 py-2">
           <summary class="cursor-pointer text-[11px] text-zinc-300">
             Imagens de referência — personagens e cenário
-            <span id="tkRefCount" class="text-orange-400 font-semibold">0/6</span>
+            <span id="tkRefCount" class="text-orange-400 font-semibold">0/3</span>
           </summary>
           <div class="pt-2 space-y-3">
             <div id="tkImageGrid" class="grid grid-cols-3 gap-2"></div>
@@ -1017,7 +1017,7 @@
   <script>
     // ===== Diretor TikTok: upload de estilo -> análise -> ideias -> roteiro =====
     const TK_API = 'http://127.0.0.1:8765';
-    const TK_SLOTS = 6;
+    const TK_SLOTS = 3;
     const tkImages = new Array(TK_SLOTS).fill(null);
     let tkProject = null;
     let tkDuration = 60;
@@ -1096,7 +1096,7 @@
 
     function tkRenderSlots() {
       const countEl = document.getElementById('tkRefCount');
-      if (countEl) countEl.textContent = `${tkImages.filter(Boolean).length}/6`;
+      if (countEl) countEl.textContent = `${tkImages.filter(Boolean).length}/${TK_SLOTS}`;
       const grid = document.getElementById('tkImageGrid');
       grid.innerHTML = Array.from({ length: TK_SLOTS }, (_, i) => {
         const has = Boolean(tkImages[i]);
@@ -1179,7 +1179,7 @@
     window.tkUseAvatar = async function (file) {
       const slot = tkImages.findIndex((x) => !x);
       if (slot < 0) {
-        tkSetStatus('Os 6 espaços de imagem estão ocupados. Remova um para usar este avatar.', 'erro');
+        tkSetStatus(`Os ${TK_SLOTS} espaços de imagem estão ocupados. Remova um para usar este avatar.`, 'erro');
         return;
       }
       try {
@@ -1351,12 +1351,21 @@
     window.tkRefreshBalances = async function () {
       try {
         const d = await tkApi('/api/accounts');
-        const ids = [...new Set((d.profiles || []).map((p) => p.profileId).filter(Boolean))];
-        for (const pid of ids) {
+        const seen = new Set();
+        const targets = [];
+        for (const p of d.profiles || []) {
+          if (!p.profileId) continue;
+          const k = `${p.profileId}|${p.accountPath || ''}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          targets.push(p);
+        }
+        if (!targets.length) targets.push({ profileId: '', accountPath: '' });
+        for (const t of targets) {
           await tkApi('/api/accounts/refresh', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ profileId: pid })
+            body: JSON.stringify({ profileId: t.profileId, accountPath: t.accountPath || '' })
           }).catch(() => {});
         }
         tkSetStatus('Consultando saldos das contas no Flow...');
