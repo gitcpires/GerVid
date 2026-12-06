@@ -39,10 +39,39 @@ function imagePayload(file) {
 function flowPrompt(scene, useFlowAudio) {
   const base = String(scene.videoPrompt || scene.imagemPrompt || '').trim();
   if (!useFlowAudio) {
-    return `${base} Vertical 9:16 cinematic animation, one continuous shot. No dialogue and no narration; natural ambient sound only.`;
+    return `${base} Vertical 9:16 cinematic animation, one continuous shot. No dialogue, no singing and no narration; natural ambient sound only.`;
   }
   const line = String(scene.narracao || '').replace(/"/g, "'").trim();
-  return `${base} Vertical 9:16 cinematic animation, one continuous shot. Add a consistent Brazilian Portuguese male narrator voice-over (not lip-sync dialogue), speaking clearly and naturally, exactly this line and nothing else: "${line}"`;
+  return `${base} Vertical 9:16 cinematic animation, one continuous shot. Audio: ONLY one consistent adult male Brazilian Portuguese narrator voice-over (off-screen) speaks clearly and naturally, exactly this line and nothing else: "${line}". The on-screen character never talks or sings and never lip-syncs. No other voices.`;
+}
+
+// Travas de consistência repetidas em todos os prompts: mesmo personagem e
+// mesmo estilo visual do primeiro ao último quadro (o personagem não muda).
+function buildLocks(project) {
+  const parts = [];
+  const chars = (project.script?.personagens || [])
+    .map((c) => [c.nome, c.aparenciaFixa || c.aparencia || ''].filter(Boolean).join(': '))
+    .filter(Boolean);
+  if (chars.length) {
+    parts.push(`CHARACTER LOCK (identical in every scene, same face, hair, age and clothes): ${chars.join(' | ')}`);
+  }
+  const a = project.analysis || {};
+  const styleBits = [
+    a.estiloVisual,
+    a.paleta?.length ? `palette: ${a.paleta.join(', ')}` : '',
+    a.iluminacao
+  ].filter(Boolean);
+  if (styleBits.length) {
+    parts.push(`STYLE LOCK (keep this exact visual style in every scene, same trace, textures and lighting): ${styleBits.join('. ')}`);
+  }
+  if (a.regrasConsistencia?.length) {
+    parts.push(`CONSISTENCY RULES: ${a.regrasConsistencia.join('; ')}`);
+  }
+  return parts;
+}
+
+function withLocks(prompt, locks) {
+  return [prompt, ...(locks || [])].filter(Boolean).join(' ');
 }
 
 // Reformula um prompt barrado pelos filtros do Veo (MEDO/PERIGO costumam ser
@@ -79,7 +108,7 @@ function sanitizeFlowPrompt(scene, useFlowAudio) {
     videoPrompt: apply(scene.videoPrompt || scene.imagemPrompt || ''),
     narracao: apply(scene.narracao || '')
   };
-  return `${flowPrompt(calmScene, useFlowAudio)} Calm safe indoor atmosphere, gentle motion only, no danger, no disaster, no falling objects.`;
+  return `${flowPrompt(calmScene, useFlowAudio)} Calm safe indoor atmosphere, gentle motion only, no danger, no disaster, no falling objects. Only the narrator speaks; characters never talk or sing.`;
 }
 
 function hashOf(parts) {
@@ -228,6 +257,7 @@ export async function produceProject(id, {
     }
   }
 
+  const locks = buildLocks(project);
   const sceneFiles = [];
 
   for (let i = 0; i < total; i++) {
@@ -250,9 +280,20 @@ export async function produceProject(id, {
         : `Cena ${i + 1}/${total}: gerando imagem (${styleRefs.length} referência(s))...`
     });
     if (!fileReady(image, 5000)) {
+      const imagePrompt = withLocks(scene.imagemPrompt, locks);
       if (mode === 'flow') {
         try {
-          const generated = await generateImageViaFlow(scene.imagemPrompt, styleRefs, image, {
+          // A imagem da cena anterior entra como referência: o personagem não muda de uma cena para outra.
+          const chainRefs = [];
+          if (i > 0) {
+            const prevImage = path.join(dir, `scene${String(i).padStart(2, '0')}.png`);
+            if (fileReady(prevImage, 5000)) {
+              try {
+                chainRefs.push({ ...imagePayload(prevImage), name: `prev-frame-${i}.png` });
+              } catch {}
+            }
+          }
+          const generated = await generateImageViaFlow(imagePrompt, [...styleRefs, ...chainRefs], image, {
             width,
             height,
             projectUrl: project.flowProjectUrl
@@ -266,10 +307,10 @@ export async function produceProject(id, {
           saveProject(project);
         } catch (e) {
           console.warn(`[flow] imagem no Flow falhou (${e.message}); usando Gemini com referências...`);
-          await generateImageWithRefs(scene.imagemPrompt, styleRefs, image, { width, height, seed: 1000 + i });
+          await generateImageWithRefs(imagePrompt, styleRefs, image, { width, height, seed: 1000 + i });
         }
       } else {
-        await generateImageWithRefs(scene.imagemPrompt, styleRefs, image, { width, height, seed: 1000 + i });
+        await generateImageWithRefs(imagePrompt, styleRefs, image, { width, height, seed: 1000 + i });
       }
     }
 
@@ -325,13 +366,13 @@ export async function produceProject(id, {
       let animated = null;
       let flowError = null;
       try {
-        animated = await tryAnimate(flowPrompt(scene, useFlowAudio));
+        animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio), locks));
       } catch (e) {
         flowError = e;
         if (/FILTER|PUBLIC_ERROR/i.test(String(e.message || ''))) {
           console.warn(`[flow] cena ${i + 1} barrada pelo filtro (${e.message}); tentando prompt reformulado...`);
           try {
-            animated = await tryAnimate(sanitizeFlowPrompt(scene, useFlowAudio));
+            animated = await tryAnimate(withLocks(sanitizeFlowPrompt(scene, useFlowAudio), locks));
           } catch (e2) {
             flowError = e2;
           }
