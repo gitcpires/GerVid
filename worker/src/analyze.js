@@ -342,7 +342,7 @@ async function fetchImage(src) {
 
 // Consulta projeto/modelo/créditos do Flow sem gerar nada (leitura).
 export async function getFlowInfo({ projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
-  const result = await enqueueAndWait('flow_info', { projectUrl, aspectRatio, maxCreditsPerClip }, 120);
+  const result = await enqueueAndWait('flow_info', { projectUrl, aspectRatio, maxCreditsPerClip }, 180);
   return result?.data || result || {};
 }
 

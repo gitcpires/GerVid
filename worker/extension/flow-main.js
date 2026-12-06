@@ -116,7 +116,7 @@
       x.open('POST', url, true);
       x.setRequestHeader('X-Same-Domain', '1');
       x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded;charset=utf-8');
-      x.timeout = rpc === 'as29s' ? 20000 : 60000;
+      x.timeout = rpc === 'as29s' ? 20000 : rpc === 'maseQ' || rpc === 'eb1hJf' ? 60000 : 25000;
       x.withCredentials = true;
       x.onload = () => resolve({ s: x.status, t: x.responseText || '' });
       x.onerror = () => resolve({ s: 0, t: 'onerror' });
@@ -427,9 +427,6 @@
     const wanted = String(payload.projectUrl || '').match(/project\/([0-9a-fA-F-]{36})/)?.[1] || '';
     if (wanted && wanted !== proj) return { ok: false, ...base, erro: 'Projeto aberto divergente do configurado.' };
 
-    let creditos = null;
-    try { creditos = (await credito(proj)).creditos; } catch {}
-
     let modelo = null;
     let erro = '';
     try {
@@ -444,6 +441,10 @@
     } catch (e) {
       erro = e.message;
     }
+
+    let creditos = null;
+    try { creditos = (await credito(proj)).creditos; } catch {}
+
     return { ok: true, ...base, projeto: proj, creditos, modelo, erro };
   }
 
@@ -456,6 +457,7 @@
     const { id, action, payload } = data;
     const send = (kind, body) => window.postMessage({ gervidFlowBridge: BRIDGE_PROTOCOL, kind, id, ...body }, location.origin);
     try {
+      if (action === 'ping') return send('result', { result: { pong: true, href: location.href, ...info() } });
       if (action === 'flow_info') return send('result', { result: await getInfo(payload || {}) });
       if (action === 'flow_animate') return send('result', { result: await animate(payload || {}) });
       return send('error', { error: `Ação do Flow desconhecida: ${action}` });

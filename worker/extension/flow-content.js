@@ -46,18 +46,28 @@ async function postResult(id, out) {
 }
 
 async function execute(job) {
-  if (job.type === 'flow_animate') return callMain('flow_animate', job.payload || {});
-  if (job.type === 'flow_info') return callMain('flow_info', job.payload || {});
-  return { ok: false, error: `comando do Flow desconhecido: ${job.type}` };
+  if (job.type !== 'flow_animate' && job.type !== 'flow_info') {
+    return { ok: false, error: `comando do Flow desconhecido: ${job.type}` };
+  }
+
+  const ping = await callMain('ping', {}, 5000);
+  if (!ping.ok) {
+    return {
+      ok: false,
+      error: 'O executor do Flow não respondeu nesta aba. Recarregue a aba do projeto do Flow (o trap precisa nascer no carregamento) e tente de novo.'
+    };
+  }
+
+  return callMain(job.type, job.payload || {}, job.type === 'flow_info' ? 90 * 1000 : 15 * 60 * 1000);
 }
 
-function callMain(action, payload) {
+function callMain(action, payload, timeoutMs = 15 * 60 * 1000) {
   return new Promise((resolve) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const timeout = setTimeout(() => {
       cleanup();
-      resolve({ ok: false, error: 'Tempo esgotado (15 min) esperando o executor do Flow na aba.' });
-    }, 15 * 60 * 1000);
+      resolve({ ok: false, error: `Tempo esgotado esperando o executor do Flow (${action}).` });
+    }, timeoutMs);
 
     function cleanup() {
       clearTimeout(timeout);
