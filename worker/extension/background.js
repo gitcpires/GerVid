@@ -2,8 +2,8 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.7.3';
-const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_info', 'flow_diag', 'open_url'].join(',');
+const VERSION = '0.7.4';
+const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_image', 'flow_info', 'flow_diag', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -179,7 +179,7 @@ async function runJob(job) {
   }
 
   // Trabalhos do Flow rodam pelo content script da aba do projeto (executor MAIN).
-  const FLOW_TYPES = ['flow_animate', 'flow_info'];
+  const FLOW_TYPES = ['flow_animate', 'flow_info', 'flow_image'];
   if (FLOW_TYPES.includes(job.type)) {
     const tabId = await getFlowTab(job.payload?.projectUrl || '');
     await ensureFlowMain(tabId);

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { OUTPUT_DIR, platformConfig } from './config.js';
 import { slugify } from './util.js';
 import { getProject, loadStyleImages, saveProject } from './director.js';
-import { generateImageWithRefs } from './images.js';
+import { generateImageViaFlow, generateImageWithRefs } from './images.js';
 import { generateVoice } from './voice.js';
 import { buildEstimatedAss } from './subtitle.js';
 import {
@@ -213,7 +213,27 @@ export async function produceProject(id, {
         : `Cena ${i + 1}/${total}: gerando imagem (${styleRefs.length} referência(s))...`
     });
     if (!fileReady(image, 5000)) {
-      await generateImageWithRefs(scene.imagemPrompt, styleRefs, image, { width, height, seed: 1000 + i });
+      if (mode === 'flow') {
+        try {
+          const generated = await generateImageViaFlow(scene.imagemPrompt, styleRefs, image, {
+            width,
+            height,
+            projectUrl: project.flowProjectUrl
+          });
+          project.flowScenes[i] = {
+            ...(project.flowScenes[i] || {}),
+            firstFrameMediaId: generated.mediaId,
+            imageModel: generated.modelo,
+            imageSource: 'flow'
+          };
+          saveProject(project);
+        } catch (e) {
+          console.warn(`[flow] imagem no Flow falhou (${e.message}); usando Gemini com referências...`);
+          await generateImageWithRefs(scene.imagemPrompt, styleRefs, image, { width, height, seed: 1000 + i });
+        }
+      } else {
+        await generateImageWithRefs(scene.imagemPrompt, styleRefs, image, { width, height, seed: 1000 + i });
+      }
     }
 
     if (mode === 'slideshow') {
@@ -255,9 +275,11 @@ export async function produceProject(id, {
     });
 
     if (!fileReady(flowRaw, 10000)) {
+      const firstFrameMediaId = project.flowScenes[i]?.firstFrameMediaId || '';
       const animated = await animateImageViaFlow({
         prompt: flowPrompt(scene, useFlowAudio),
-        image: imagePayload(image),
+        image: firstFrameMediaId ? null : imagePayload(image),
+        imageMediaId: firstFrameMediaId,
         projectUrl: project.flowProjectUrl,
         aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
         maxCreditsPerClip: flowMaxCreditsPerClip

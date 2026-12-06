@@ -46,7 +46,7 @@ async function postResult(id, out) {
 }
 
 async function execute(job) {
-  if (job.type !== 'flow_animate' && job.type !== 'flow_info') {
+  if (job.type !== 'flow_animate' && job.type !== 'flow_info' && job.type !== 'flow_image') {
     return { ok: false, error: `comando do Flow desconhecido: ${job.type}` };
   }
 
@@ -63,12 +63,8 @@ async function execute(job) {
     };
   }
 
-  return callMain(
-    job.type,
-    job.payload || {},
-    job.type === 'flow_info' ? 90 * 1000 : 15 * 60 * 1000,
-    transport
-  );
+  const timeoutMs = job.type === 'flow_info' ? 90 * 1000 : job.type === 'flow_image' ? 6 * 60 * 1000 : 15 * 60 * 1000;
+  return callMain(job.type, job.payload || {}, timeoutMs, transport);
 }
 
 function callMain(action, payload, timeoutMs = 15 * 60 * 1000, transport = 'event') {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { IMAGES, VIDEO } from './config.js';
 import { execFileP, retry } from './util.js';
-import { bridgeAvailable, generateImageViaGemini, generateImageViaGeminiRefs } from './analyze.js';
+import { bridgeAvailable, generateImageViaFlowRefs, generateImageViaGemini, generateImageViaGeminiRefs } from './analyze.js';
 
 const STYLE_SUFFIX =
   'cinematic, dramatic lighting, highly detailed, dark atmospheric digital painting, 35mm film look, no text, no watermark';
@@ -63,6 +63,23 @@ export async function generateImage(prompt, filePath, seed = 42, { width = VIDEO
     if (!IMAGES.allowPlaceholder) throw err;
     await makePlaceholder(filePath, prompt.slice(0, 60), width, height);
   }
+}
+
+// Gera o primeiro quadro dentro do Flow (Nano Banana) usando as referências de estilo.
+// Devolve também o mediaId do quadro no projeto, para animar sem reenviar a imagem.
+export async function generateImageViaFlow(prompt, refs, filePath, { width = VIDEO.width, height = VIDEO.height, projectUrl = '' } = {}) {
+  const vertical = height > width;
+  const orientation = vertical ? 'vertical 9:16 composition, ' : '';
+  const full = `${orientation}${prompt}, ${STYLE_SUFFIX}`;
+  const { buffer, mediaId, modelo, mime } = await generateImageViaFlowRefs({
+    prompt: full,
+    refs,
+    aspectRatio: vertical ? '9:16' : '16:9',
+    projectUrl
+  });
+  if (buffer.length < 5000) throw new Error('imagem do Flow muito pequena');
+  fs.writeFileSync(filePath, buffer);
+  return { mediaId, modelo, mime };
 }
 
 // Gera a imagem da cena usando as imagens de estilo como referência (consistência).

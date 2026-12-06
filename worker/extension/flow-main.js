@@ -6,6 +6,7 @@
   if (window.__gervidFlowBridgeV1) return;
 
   const U = () => crypto.randomUUID().toUpperCase();
+  const SEED = () => Math.floor(Math.random() * 2147483647);
   const RID = () => Math.floor(1000000 + Math.random() * 8000000);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const W = () => window.WIZ_global_data || {};
@@ -116,7 +117,7 @@
       x.open('POST', url, true);
       x.setRequestHeader('X-Same-Domain', '1');
       x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded;charset=utf-8');
-      x.timeout = rpc === 'as29s' ? 20000 : rpc === 'maseQ' || rpc === 'eb1hJf' ? 60000 : 25000;
+      x.timeout = rpc === 'as29s' ? 20000 : rpc === 'ogiZ0b' ? 120000 : rpc === 'maseQ' || rpc === 'eb1hJf' ? 60000 : 25000;
       x.withCredentials = true;
       x.onload = () => resolve({ s: x.status, t: x.responseText || '' });
       x.onerror = () => resolve({ s: 0, t: 'onerror' });
@@ -228,6 +229,101 @@
       throw new Error(`O modelo do Flow mais barato custa ${chosen.custoMinimo} créditos/clipe, acima do limite de ${limit}. Opções: ${options}`);
     }
     return { ...chosen, rpcAspect };
+  }
+
+  async function catalogoImagem(proj) {
+    const r = await batch('HTrJv', [], proj);
+    const payload = rpcPayload(r.t, 'HTrJv');
+    const root = Array.isArray(payload?.[0]) ? payload[0] : payload;
+    const families = Array.isArray(root?.[5]) ? root[5] : null;
+    if (r.s !== 200 || flowErrorCode(r.t) || !families) {
+      return { ok: false, s: r.s, erro: flowErrorCode(r.t) || 'CATALOGO_IMAGEM_ILEGIVEL', models: [] };
+    }
+    const models = [];
+    for (const f of families) {
+      const aliases = (Array.isArray(f[4]) ? f[4] : []).map((a) => (Array.isArray(a) ? a[0] : a)).filter((a) => typeof a === 'string');
+      for (const u of Array.isArray(f[1]) ? f[1] : []) {
+        if (Array.isArray(u) && typeof u[0] === 'string' && !/UPSAMPLE/i.test(u[0])) {
+          models.push({ key: u[0], displayName: f[0], aliases, slug: typeof f[3] === 'string' ? f[3] : '' });
+        }
+      }
+    }
+    return { ok: true, s: r.s, models };
+  }
+
+  function chooseImageModel(catalog) {
+    const models = catalog?.models || [];
+    const byKey = (k) => models.find((m) => m.key === k);
+    const preferred = ['GEM_PIX_2', 'BELUGA', 'HARBOR_SEAL']
+      .map(byKey)
+      .find(Boolean);
+    if (preferred) return preferred.key;
+    const nano = models.find((m) => /nano banana/i.test(m.displayName || '') && !/lite/i.test(m.displayName || ''));
+    if (nano) return nano.key;
+    const anyNano = models.find((m) => /nano banana/i.test(m.displayName || ''));
+    if (anyNano) return anyNano.key;
+    return 'GEM_PIX_2';
+  }
+
+  async function gerarImagem({ prompt, refs, aspectoRpc, modelo, proj }) {
+    const tk = await token('IMAGE_GENERATION');
+    const rs = refs && refs.length ? refs.map((x) => [x, null, null, null, 1]) : null;
+    const F = [null, null, rs, SEED(), aspectoRpc, modelo, null, CTX(proj, tk), [[[prompt]]], null, null, null, U(), U()];
+    const r = await batch('ogiZ0b', [null, [F], 1, CTX(proj, tk), [U()]], proj);
+    const e = flowErrorCode(r.t);
+    const c = clean(r.t);
+    const url = (c.match(/https?:\/\/flow-content\.google\/image\/[^"\s\\]+/) || [])[0] || '';
+    const mid = (url.match(/image\/([0-9a-f-]{36})/i) || [])[1] || '';
+    const fora = new Set([proj, ...(refs || [])].map((x) => String(x).toLowerCase()));
+    const cands = uuids(r.t).filter((x) => !fora.has(x.toLowerCase()));
+    if (r.s !== 200 || e || (!mid && !cands.length)) {
+      throw new Error(e || `O Flow recusou gerar a imagem (HTTP ${r.s}).`);
+    }
+    return { mediaId: mid, url, cands };
+  }
+
+  async function statusImages(ids, proj) {
+    const out = {};
+    await Promise.all(ids.map(async (id) => {
+      const r = await batch('as29s', [id], proj);
+      const c = clean(r.t);
+      const media = rpcPayload(r.t, 'as29s');
+      const exact = media?.[0] === id && media?.[1] === proj;
+      const isImage = exact && Array.isArray(media[6]);
+      const url = (c.match(new RegExp(`https?://flow-content\\.google/image/${id}[^"\\s\\\\]*`)) || [])[0] || '';
+      const falhou = /MEDIA_GENERATION_STATUS_FAILED|PUBLIC_ERROR/.test(c) && !url;
+      out[id] = {
+        pronto: Boolean(url && isImage),
+        url: url && isImage ? url : '',
+        falhou,
+        estado: url && isImage ? 'pronto' : falhou ? 'falhou' : exact ? 'gerando' : 'desconhecido',
+        erro: falhou ? ((c.match(/PUBLIC_ERROR_[A-Z_]+/) || [])[0] || 'MEDIA_GENERATION_STATUS_FAILED') : ''
+      };
+    }));
+    return out;
+  }
+
+  function exactMediaUrl(url, mediaId, kind) {
+    try {
+      const u = new URL(url);
+      return u.protocol === 'https:' && u.hostname === 'flow-content.google' && u.pathname === `/${kind}/${mediaId}`;
+    } catch {
+      return false;
+    }
+  }
+
+  async function baixarMidiaBase64(url, mediaId, kind) {
+    if (!exactMediaUrl(url, mediaId, kind)) throw new Error(`URL de ${kind} do Flow divergente do mediaId.`);
+    const r = await fetch(url, { signal: AbortSignal.timeout(120000) });
+    if (!r.ok) throw new Error(`Download da ${kind} do Flow falhou (HTTP ${r.status}).`);
+    const mimeType = String(r.headers.get('content-type') || (kind === 'video' ? 'video/mp4' : 'image/jpeg')).split(';')[0];
+    if (!mimeType.startsWith(`${kind}/`)) throw new Error(`O download do Flow não retornou ${kind} válido.`);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 32768) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    }
+    return { base64: btoa(bin), mimeType, bytes: bytes.length };
   }
 
   async function subirImagem(b64, mime, nome, proj) {
@@ -362,16 +458,20 @@
     const proj = assertProject(payload);
     const before = info();
     if (!before.wiz) throw new Error('A sessão do Flow ainda não carregou. Recarregue o projeto e aguarde abrir.');
-    if (!payload.imageB64) throw new Error('Imagem da cena não recebida para animar no Flow.');
+    if (!payload.imageB64 && !validId(payload.imageMediaId || '')) {
+      throw new Error('Imagem da cena não recebida para animar no Flow.');
+    }
     if (!payload.prompt) throw new Error('Prompt de animação vazio.');
 
     const aspectRatio = payload.aspectRatio === '16:9' ? '16:9' : '9:16';
-    const imageMediaId = await subirImagem(
-      payload.imageB64,
-      payload.mime || 'image/jpeg',
-      payload.name || 'cena.jpg',
-      proj
-    );
+    const imageMediaId = validId(payload.imageMediaId || '')
+      ? payload.imageMediaId
+      : await subirImagem(
+          payload.imageB64,
+          payload.mime || 'image/jpeg',
+          payload.name || 'cena.jpg',
+          proj
+        );
 
     let creditosAntes = null;
     try { creditosAntes = (await credito(proj)).creditos; } catch {}
@@ -420,6 +520,52 @@
     throw new Error(`A animação do Flow ainda está ${lastState}; nenhum novo clipe foi enviado. Tente verificar o projeto.`);
   }
 
+  async function generateImageFlow(payload = {}) {
+    const proj = assertProject(payload);
+    if (!payload.prompt) throw new Error('Prompt de imagem vazio.');
+    const aspectoRpc = payload.aspectRatio === '16:9' ? 3 : 2; // imagem: 2=9:16, 3=16:9
+
+    const refIds = [];
+    for (const ref of (payload.refs || []).slice(0, 6)) {
+      if (!ref?.b64) continue;
+      refIds.push(await subirImagem(ref.b64, ref.mime || 'image/jpeg', ref.name || 'referencia.jpg', proj));
+    }
+
+    let modelo = 'GEM_PIX_2';
+    try {
+      modelo = chooseImageModel(await catalogoImagem(proj));
+    } catch {}
+
+    const started = await gerarImagem({
+      prompt: String(payload.prompt),
+      refs: refIds,
+      aspectoRpc,
+      modelo,
+      proj
+    });
+
+    if (started.mediaId && started.url && exactMediaUrl(started.url, started.mediaId, 'image')) {
+      const file = await baixarMidiaBase64(started.url, started.mediaId, 'image');
+      return { ...file, mediaId: started.mediaId, modelo, projeto: proj };
+    }
+
+    const candidates = [...new Set([started.mediaId, ...(started.cands || [])].filter(validId))];
+    if (!candidates.length) throw new Error('O Flow gerou a imagem sem devolver um mediaId rastreável.');
+    const deadline = Date.now() + 4 * 60 * 1000;
+    while (Date.now() < deadline) {
+      const statuses = await statusImages(candidates, proj);
+      const failed = candidates.map((id) => statuses[id]).find((s) => s?.falhou);
+      if (failed) throw new Error(failed.erro || 'A geração da imagem falhou no Flow.');
+      const readyId = candidates.find((id) => statuses[id]?.pronto && exactMediaUrl(statuses[id].url, id, 'image'));
+      if (readyId) {
+        const file = await baixarMidiaBase64(statuses[readyId].url, readyId, 'image');
+        return { ...file, mediaId: readyId, modelo, projeto: proj };
+      }
+      await sleep(4000);
+    }
+    throw new Error('A imagem do Flow ainda está gerando; nenhum novo quadro foi enviado.');
+  }
+
   async function getInfo(payload = {}) {
     const proj = PROJ_URL();
     const base = info();
@@ -455,6 +601,7 @@
     try {
       if (action === 'ping') return respond('result', { result: { pong: true, href: location.href, ...info() } });
       if (action === 'flow_info') return respond('result', { result: await getInfo(payload || {}) });
+      if (action === 'flow_image') return respond('result', { result: await generateImageFlow(payload || {}) });
       if (action === 'flow_animate') return respond('result', { result: await animate(payload || {}) });
       return respond('error', { error: `Ação do Flow desconhecida: ${action}` });
     } catch (err) {

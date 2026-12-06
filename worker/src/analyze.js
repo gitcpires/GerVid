@@ -352,19 +352,50 @@ export async function getFlowInfo({ projectUrl = '', aspectRatio = '9:16', maxCr
   return result?.data || result || {};
 }
 
+// Gera o primeiro quadro dentro do Flow (Nano Banana), com referências de estilo.
+// Devolve Buffer + mediaId para animar em seguida sem reenviar a imagem.
+export async function generateImageViaFlowRefs({ prompt, refs = [], aspectRatio = '9:16', projectUrl = '' } = {}) {
+  if (!prompt) throw new Error('Prompt de imagem do Flow vazio.');
+  const result = await enqueueAndWait(
+    'flow_image',
+    {
+      prompt,
+      refs: (refs || []).slice(0, 6).map((img, i) => ({
+        b64: img.b64,
+        mime: img.mime || 'image/jpeg',
+        name: img.name || `ref${i + 1}.jpg`
+      })),
+      aspectRatio,
+      projectUrl
+    },
+    420
+  );
+  const data = result?.data || result;
+  if (!data?.base64) throw new Error('O Flow não devolveu os bytes da imagem gerada.');
+  return {
+    buffer: Buffer.from(data.base64, 'base64'),
+    mime: data.mimeType || data.mime || 'image/jpeg',
+    mediaId: data.mediaId || '',
+    modelo: data.modelo || '',
+    projeto: data.projeto || ''
+  };
+}
+
 // Anima um primeiro quadro no Flow/Veo e devolve o Buffer do MP4.
+// Aceita a imagem em base64 (upload) ou um mediaId já criado no projeto do Flow.
 // Sem retry automático: repetir após timeout poderia gastar créditos duas vezes.
-export async function animateImageViaFlow({ prompt, image, projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
+export async function animateImageViaFlow({ prompt, image = null, imageMediaId = '', projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
   if (!prompt) throw new Error('Prompt de animação do Flow vazio.');
-  if (!image?.b64) throw new Error('Imagem da cena não recebida para animar no Flow.');
+  if (!image?.b64 && !imageMediaId) throw new Error('Imagem da cena não recebida para animar no Flow.');
 
   const result = await enqueueAndWait(
     'flow_animate',
     {
       prompt,
-      imageB64: image.b64,
-      mime: image.mime || 'image/jpeg',
-      name: image.name || 'cena.jpg',
+      imageB64: image?.b64 || '',
+      mime: image?.mime || 'image/jpeg',
+      name: image?.name || 'cena.jpg',
+      imageMediaId,
       projectUrl,
       aspectRatio,
       maxCreditsPerClip
