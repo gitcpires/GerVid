@@ -435,6 +435,23 @@ const server = http.createServer(async (req, res) => {
       return serveImageFile(res, abs);
     }
 
+    // Imagem de estilo enviada no projeto (para restaurar os slots após F5)
+    const styleMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/style\/(\d+)$/);
+    if (styleMatch && req.method === 'GET') {
+      try {
+        const id = decodeURIComponent(styleMatch[1]);
+        const n = Number(styleMatch[2]);
+        const project = getProject(id);
+        const rel = project.styleImages?.[n - 1];
+        if (!rel) return json(res, 404, { error: 'imagem de estilo não encontrada' });
+        const file = path.join(PROJECTS_DIR, id, rel);
+        if (!fs.existsSync(file)) return json(res, 404, { error: 'imagem de estilo não encontrada' });
+        return serveImageFile(res, file);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
+
     // Quadro de uma cena (para miniaturas e para salvar como avatar)
     const sceneMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/scene\/(\d+)$/);
     if (sceneMatch && req.method === 'GET') {

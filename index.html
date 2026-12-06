@@ -1807,12 +1807,68 @@
       }
     };
 
+    // Restaura o último projeto após F5 (ideias, roteiro, etapa e imagens de referência).
+    async function tkRestoreLastProject() {
+      try {
+        const d = await tkApi('/api/projects');
+        const cand = (d.projects || []).find((p) =>
+          ['analisado', 'ideias', 'expandido', 'produzindo', 'pronto'].includes(p.status));
+        if (!cand) return;
+        const detail = await tkApi(`/api/projects/${cand.id}`);
+        const p = detail.project;
+        if (!p) return;
+
+        tkProject = p;
+        if (p.duration) { tkDuration = p.duration; tkRenderDurations(); }
+        if (p.animation) {
+          tkAnimation = p.animation;
+          const sel = document.getElementById('tkAnimation');
+          if (sel) sel.value = tkAnimation;
+          tkRenderAnimationMode();
+        }
+        if (p.link) {
+          const linkEl = document.getElementById('tkLink');
+          if (linkEl) linkEl.value = p.link;
+        }
+
+        if (Array.isArray(p.styleImages) && p.styleImages.length) {
+          for (let i = 0; i < Math.min(p.styleImages.length, TK_SLOTS); i++) {
+            try {
+              const res = await fetch(`${TK_API}/api/projects/${p.id}/style/${i + 1}`);
+              if (!res.ok) continue;
+              const blob = await res.blob();
+              const dataUrl = await tkBlobToDataUrl(blob);
+              tkImages[i] = await tkDownscaleImage(dataUrl, `estilo-${i + 1}.jpg`);
+            } catch {}
+          }
+          tkRenderSlots();
+        }
+
+        if (Array.isArray(p.ideas) && p.ideas.length) {
+          tkChosenIdea = typeof p.chosenIdea === 'number' ? p.chosenIdea : -1;
+          tkRenderIdeas();
+          tkSetStep(2, 'Projeto restaurado: escolha uma ideia.');
+        }
+        if (p.script?.cenas?.length) {
+          tkRenderScript();
+          if (p.status === 'pronto') {
+            tkSetStep(4, 'Vídeo pronto! É só assistir ou baixar.', true);
+          } else if (p.status === 'produzindo') {
+            tkSetStep(4, 'Produção em andamento... aguarde terminar e recarregue se precisar.');
+          } else {
+            tkSetStep(3, 'Projeto restaurado: confira o roteiro.');
+          }
+        }
+      } catch {}
+    }
+
     tkRenderSlots();
     tkRenderDurations();
     tkRenderAnimationMode();
     tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
     tkLoadAvatars();
     tkRefreshBalances();
+    tkRestoreLastProject();
   </script>
 </body>
 </html>
