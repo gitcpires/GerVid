@@ -6,6 +6,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const WORKER_ROOT = path.resolve(here, '..');
 export const OUTPUT_DIR = path.join(WORKER_ROOT, 'output');
 export const PROJECTS_DIR = path.join(WORKER_ROOT, 'projects');
+export const AVATARS_DIR = path.join(WORKER_ROOT, 'avatars');
 
 // Carrega o .env local, se existir (variáveis já definidas no shell têm prioridade).
 try {

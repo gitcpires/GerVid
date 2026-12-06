@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Diretor de Vídeo IA</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Feedback visual ao pressionar botões do fluxo do Diretor */
+    .tk-pressable { transition: transform .08s ease, filter .12s ease, opacity .15s ease; }
+    .tk-pressable:hover { filter: brightness(1.12); }
+    .tk-pressable:active { transform: scale(.96); filter: brightness(1.35); }
+    .tk-pressable:disabled { opacity: .55; filter: saturate(.5); transform: none; }
+  </style>
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -85,10 +92,22 @@
         <input id="tkLink" type="url" placeholder="Cole o link do YouTube de referência"
           class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
 
-        <div>
-          <label class="block text-[11px] text-zinc-400 mb-1">Imagens de estilo (até 6) — personagens e cenário</label>
-          <div id="tkImageGrid" class="grid grid-cols-3 gap-2"></div>
-        </div>
+        <details id="tkRefsDetails" open class="bg-bg border border-border rounded-xl px-3 py-2">
+          <summary class="cursor-pointer text-[11px] text-zinc-300">
+            Imagens de referência — personagens e cenário
+            <span id="tkRefCount" class="text-orange-400 font-semibold">0/6</span>
+          </summary>
+          <div class="pt-2 space-y-3">
+            <div id="tkImageGrid" class="grid grid-cols-3 gap-2"></div>
+            <div>
+              <p class="text-[11px] text-zinc-400 mb-1">Meus avatares salvos — clique para reutilizar neste vídeo</p>
+              <div id="tkAvatarList" class="flex flex-wrap gap-2">
+                <p class="text-[10px] text-zinc-500">Carregando biblioteca…</p>
+              </div>
+            </div>
+            <p class="text-[10px] text-zinc-500">Dica: envie imagens do personagem/estilo para ele não mudar entre as cenas.</p>
+          </div>
+        </details>
 
         <div class="flex items-center gap-2">
           <span class="text-[11px] text-zinc-400">Duração:</span>
@@ -112,7 +131,7 @@
         </details>
 
         <button type="button" onclick="tkAnalyze()" id="tkAnalyzeBtn"
-          class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
+          class="tk-pressable w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
           Analisar referência
         </button>
         <p id="tkStatus" class="text-[11px] text-zinc-400"></p>
@@ -137,7 +156,7 @@
         <textarea id="tkScript" rows="8"
           class="w-full bg-bg border border-border rounded-xl p-3 text-[11px] text-zinc-200 focus:outline-none focus:border-orange-500"></textarea>
         <button type="button" onclick="tkProduce()" id="tkProduceBtn"
-          class="w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
+          class="tk-pressable w-full py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition">
           Produzir com Flow/Veo
         </button>
 
@@ -151,6 +170,11 @@
             class="hidden w-full py-2.5 rounded-xl bg-zinc-800 border border-border text-center text-xs font-bold text-zinc-200">
             Baixar vídeo
           </a>
+          <div id="tkAvatarSaveBox" class="hidden pt-2">
+            <p class="text-[11px] font-semibold text-zinc-300 mb-1">Salvar personagem para os próximos vídeos</p>
+            <p class="text-[10px] text-zinc-500 mb-2">Escolha um quadro com o personagem/estilo que você quer reutilizar.</p>
+            <div id="tkAvatarThumbs" class="grid grid-cols-4 gap-2"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -976,6 +1000,8 @@
     };
 
     function tkRenderSlots() {
+      const countEl = document.getElementById('tkRefCount');
+      if (countEl) countEl.textContent = `${tkImages.filter(Boolean).length}/6`;
       const grid = document.getElementById('tkImageGrid');
       grid.innerHTML = Array.from({ length: TK_SLOTS }, (_, i) => {
         const has = Boolean(tkImages[i]);
@@ -997,7 +1023,7 @@
       const box = document.getElementById('tkDurations');
       box.innerHTML = [30, 60, 90].map((d) => `
         <button type="button" onclick="tkSetDuration(${d})"
-          class="px-3 py-1.5 rounded-lg text-[11px] font-semibold border ${d === tkDuration
+          class="tk-pressable px-3 py-1.5 rounded-lg text-[11px] font-semibold border ${d === tkDuration
             ? 'bg-orange-600 border-orange-500 text-white'
             : 'bg-bg border-border text-zinc-300'}">${d}s</button>
       `).join('');
@@ -1009,35 +1035,38 @@
       tkRenderDurations();
     };
 
+    function tkBlobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function tkDownscaleImage(dataUrl, name) {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = dataUrl;
+      });
+      const max = 1024;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const out = canvas.toDataURL('image/jpeg', 0.85);
+      return { dataUrl: out, b64: out.split(',')[1], mime: 'image/jpeg', name: name || 'imagem.jpg' };
+    }
+
     window.tkPickImage = async function (index, input) {
       const file = input.files && input.files[0];
       if (!file) return;
       try {
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-        const img = await new Promise((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = reject;
-          el.src = dataUrl;
-        });
-        const max = 1024;
-        const scale = Math.min(1, max / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        const out = canvas.toDataURL('image/jpeg', 0.85);
-        tkImages[index] = {
-          dataUrl: out,
-          b64: out.split(',')[1],
-          mime: 'image/jpeg',
-          name: file.name || `estilo-${index + 1}.jpg`
-        };
+        const dataUrl = await tkBlobToDataUrl(file);
+        tkImages[index] = await tkDownscaleImage(dataUrl, file.name || `estilo-${index + 1}.jpg`);
         tkRenderSlots();
       } catch (e) {
         tkSetStatus('Não consegui ler a imagem: ' + e.message, 'erro');
@@ -1049,6 +1078,85 @@
       event.stopPropagation();
       tkImages[index] = null;
       tkRenderSlots();
+    };
+
+    // Biblioteca de avatares: reutilizar um avatar salvo como imagem de referência
+    window.tkUseAvatar = async function (file) {
+      const slot = tkImages.findIndex((x) => !x);
+      if (slot < 0) {
+        tkSetStatus('Os 6 espaços de imagem estão ocupados. Remova um para usar este avatar.', 'erro');
+        return;
+      }
+      try {
+        const res = await fetch(`${TK_API}/api/avatars/${encodeURIComponent(file)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const dataUrl = await tkBlobToDataUrl(await res.blob());
+        tkImages[slot] = await tkDownscaleImage(dataUrl, file);
+        tkRenderSlots();
+        document.getElementById('tkRefsDetails')?.setAttribute('open', '');
+        tkSetStatus('Avatar adicionado às imagens de referência.', 'ok');
+      } catch (e) {
+        tkSetStatus('Não consegui usar este avatar: ' + e.message, 'erro');
+      }
+    };
+
+    async function tkLoadAvatars() {
+      const box = document.getElementById('tkAvatarList');
+      if (!box) return;
+      try {
+        const d = await tkApi('/api/avatars');
+        const list = d.avatars || [];
+        box.innerHTML = list.length
+          ? list.map((a) => `
+              <button type="button" onclick="tkUseAvatar('${tkEsc(a.file)}')"
+                class="tk-pressable relative w-14 h-20 rounded-lg overflow-hidden border border-border hover:border-orange-500"
+                title="${tkEsc(a.label || a.file)}">
+                <img src="${TK_API}/api/avatars/${encodeURIComponent(a.file)}" class="w-full h-full object-cover" />
+                <span class="absolute bottom-0 inset-x-0 bg-black/60 text-[8px] text-white px-1 truncate">${tkEsc(a.label || a.file)}</span>
+              </button>`).join('')
+          : '<p class="text-[10px] text-zinc-500">Nenhum avatar salvo ainda. Depois de produzir um vídeo, salve um quadro aqui.</p>';
+      } catch {
+        box.innerHTML = '<p class="text-[10px] text-zinc-500">Biblioteca de avatares offline. Inicie a ponte local (npm run bridge).</p>';
+      }
+    }
+
+    function tkRenderAvatarSave(p) {
+      const box = document.getElementById('tkAvatarSaveBox');
+      const grid = document.getElementById('tkAvatarThumbs');
+      if (!box || !grid || !p?.script?.cenas?.length) return;
+      box.classList.remove('hidden');
+      grid.innerHTML = p.script.cenas.map((c, i) => {
+        const n = i + 1;
+        return `
+          <div class="space-y-1">
+            <img src="${TK_API}/api/projects/${p.id}/scene/${n}" class="w-full aspect-[9/16] object-cover rounded-lg border border-border" />
+            <button type="button" id="tkSaveAvatarBtn${n}" onclick="tkSaveAvatar(${n})"
+              class="tk-pressable w-full py-1.5 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
+              Salvar avatar
+            </button>
+          </div>`;
+      }).join('');
+    }
+
+    window.tkSaveAvatar = async function (n) {
+      if (!tkProject) return;
+      const btn = document.getElementById(`tkSaveAvatarBtn${n}`);
+      const original = btn ? btn.textContent : 'Salvar avatar';
+      if (btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
+      try {
+        const nome = tkProject.script?.personagens?.[0]?.nome || 'Personagem';
+        const d = await tkApi(`/api/projects/${tkProject.id}/save-avatar`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sceneIndex: n, label: `${nome} cena ${n}` })
+        });
+        if (btn) btn.textContent = 'Salvo ✓';
+        tkSetStatus(`Avatar "${d.avatar.label}" salvo na biblioteca.`, 'ok');
+        tkLoadAvatars();
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = original; }
+        tkSetStatus(e.message, 'erro');
+      }
     };
 
     async function tkApi(path, options) {
@@ -1092,6 +1200,7 @@
 
       const btn = document.getElementById('tkAnalyzeBtn');
       btn.disabled = true;
+      btn.textContent = 'Analisando...';
       document.getElementById('tkIdeasBox').classList.add('hidden');
       document.getElementById('tkScriptBox').classList.add('hidden');
 
@@ -1128,6 +1237,7 @@
         tkSetStatus(e.message, 'erro');
       } finally {
         btn.disabled = false;
+        btn.textContent = 'Analisar referência';
       }
     };
 
@@ -1140,7 +1250,7 @@
           <div class="flex items-start justify-between gap-2">
             <p class="font-semibold text-zinc-100 text-xs">${i + 1}. ${tkEsc(idea.titulo)}</p>
             <button type="button" onclick="tkChooseIdea(${i})"
-              class="shrink-0 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">
+              class="tk-pressable shrink-0 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">
               Escolher
             </button>
           </div>
@@ -1212,9 +1322,11 @@
       box.classList.remove('hidden');
       video.classList.add('hidden');
       download.classList.add('hidden');
+      document.getElementById('tkAvatarSaveBox')?.classList.add('hidden');
       bar.style.width = '0%';
       text.textContent = 'Iniciando...';
       btn.disabled = true;
+      btn.textContent = 'Produzindo...';
       tkSetStep(4, 'Produzindo... aguarde as cenas no Flow.');
 
       try {
@@ -1247,6 +1359,7 @@
             bar.style.width = '100%';
             text.textContent = 'Vídeo pronto!';
             tkSetStep(4, 'Vídeo pronto! É só assistir ou baixar.', true);
+            tkRenderAvatarSave(p);
             tkSetStatus('Vídeo 9:16 produzido. 🎬', 'ok');
             break;
           }
@@ -1256,6 +1369,7 @@
         text.textContent = e.message;
       } finally {
         btn.disabled = false;
+        tkRenderAnimationMode();
       }
     };
 
@@ -1263,6 +1377,7 @@
     tkRenderDurations();
     tkRenderAnimationMode();
     tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
+    tkLoadAvatars();
   </script>
 </body>
 </html>

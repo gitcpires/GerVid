@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import {
@@ -13,6 +14,8 @@ import {
 } from '../director.js';
 import { geminiApiConfigured } from '../analyze.js';
 import { produceProject } from '../produce.js';
+import { AVATARS_DIR, PROJECTS_DIR } from '../config.js';
+import { slugify } from '../util.js';
 
 const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
 const jobs = new Map();
@@ -23,6 +26,37 @@ const pollers = new Map(); // versão -> timestamp da última consulta
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(obj));
+}
+
+// ---- Biblioteca de avatares (imagens salvas para reutilizar em outros vídeos) ----
+function ensureAvatarsDir() {
+  fs.mkdirSync(AVATARS_DIR, { recursive: true });
+}
+
+function avatarRecord(file) {
+  const label = file.replace(/^\d+-/, '').replace(/\.[^.]+$/, '').replace(/-/g, ' ');
+  let createdAt = '';
+  try {
+    createdAt = fs.statSync(path.join(AVATARS_DIR, file)).mtime.toISOString();
+  } catch {}
+  return { file, label: label || 'Avatar', createdAt };
+}
+
+function listAvatars() {
+  ensureAvatarsDir();
+  return fs
+    .readdirSync(AVATARS_DIR)
+    .filter((f) => /\.(png|jpe?g|webp)$/i.test(f))
+    .sort()
+    .reverse()
+    .map(avatarRecord);
+}
+
+function serveImageFile(res, absPath) {
+  const ext = path.extname(absPath).slice(1).toLowerCase();
+  const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+  res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+  return fs.createReadStream(absPath).pipe(res);
 }
 
 // Compara versões de extensão; 'antiga' conta como a mais baixa.
@@ -175,6 +209,70 @@ const server = http.createServer(async (req, res) => {
         job.finishedAt = Date.now();
       }
       return json(res, 200, job);
+    }
+
+    // ---- Biblioteca de avatares ----
+    if (url.pathname === '/api/avatars' && req.method === 'GET') {
+      return json(res, 200, { avatars: listAvatars() });
+    }
+
+    const avatarFileMatch = url.pathname.match(/^\/api\/avatars\/([^/]+)$/);
+    if (avatarFileMatch && req.method === 'GET') {
+      const file = decodeURIComponent(avatarFileMatch[1]);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(file)) return json(res, 400, { error: 'nome de arquivo inválido' });
+      const abs = path.join(AVATARS_DIR, file);
+      if (!fs.existsSync(abs)) return json(res, 404, { error: 'avatar não encontrado' });
+      return serveImageFile(res, abs);
+    }
+
+    // Quadro de uma cena (para miniaturas e para salvar como avatar)
+    const sceneMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/scene\/(\d+)$/);
+    if (sceneMatch && req.method === 'GET') {
+      try {
+        const id = decodeURIComponent(sceneMatch[1]);
+        const n = Number(sceneMatch[2]);
+        if (!Number.isInteger(n) || n < 1 || n > 200) return json(res, 400, { error: 'cena inválida' });
+        const project = getProject(id);
+        const dir = project.output?.dir;
+        if (!dir) return json(res, 404, { error: 'projeto ainda sem imagens' });
+        const file = path.join(dir, `scene${String(n).padStart(2, '0')}.png`);
+        if (!fs.existsSync(file)) return json(res, 404, { error: 'imagem da cena não encontrada' });
+        return serveImageFile(res, file);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
+
+    // Salva um quadro (ou imagem de estilo) do projeto na biblioteca de avatares
+    const saveAvatarMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/save-avatar$/);
+    if (saveAvatarMatch && req.method === 'POST') {
+      try {
+        const id = decodeURIComponent(saveAvatarMatch[1]);
+        const body = await readBody(req);
+        const project = getProject(id);
+        const candidates = [];
+
+        const sceneIndex = Number(body.sceneIndex);
+        if (Number.isInteger(sceneIndex) && sceneIndex > 0 && project.output?.dir) {
+          candidates.push(path.join(project.output.dir, `scene${String(sceneIndex).padStart(2, '0')}.png`));
+        }
+        const styleIndex = Number(body.styleIndex);
+        if (Number.isInteger(styleIndex) && styleIndex > 0 && project.styleImages?.[styleIndex - 1]) {
+          candidates.push(path.join(PROJECTS_DIR, id, project.styleImages[styleIndex - 1]));
+        }
+
+        const source = candidates.find((f) => fs.existsSync(f));
+        if (!source) return json(res, 404, { error: 'imagem não encontrada para salvar como avatar' });
+
+        ensureAvatarsDir();
+        const label = String(body.label || '').trim() || 'avatar';
+        const ext = (path.extname(source).slice(1).toLowerCase() || 'png').replace(/[^a-z0-9]/g, '') || 'png';
+        const file = `${Date.now()}-${slugify(label)}.${ext}`;
+        fs.copyFileSync(source, path.join(AVATARS_DIR, file));
+        return json(res, 200, { avatar: { ...avatarRecord(file), label } });
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
     }
 
     // ---- API do Diretor (usada pelo index.html) ----

@@ -1,6 +1,7 @@
 node_modules/
 worker/output/
 worker/projects/
+worker/avatars/
 worker/.env
 .env
 *.log
