@@ -69,7 +69,7 @@ export async function generateImage(prompt, filePath, seed = 42, { width = VIDEO
 
 // Gera o primeiro quadro dentro do Flow (Nano Banana) usando as referências de estilo.
 // Devolve também o mediaId do quadro no projeto, para animar sem reenviar a imagem.
-export async function generateImageViaFlow(prompt, refs, filePath, { width = VIDEO.width, height = VIDEO.height, projectUrl = '' } = {}) {
+export async function generateImageViaFlow(prompt, refs, filePath, { width = VIDEO.width, height = VIDEO.height, projectUrl = '', profileId = '', accountPath = '' } = {}) {
   const vertical = height > width;
   const orientation = vertical ? 'vertical 9:16 composition, ' : '';
   const full = `${orientation}${prompt}, ${STYLE_SUFFIX}`;
@@ -77,7 +77,9 @@ export async function generateImageViaFlow(prompt, refs, filePath, { width = VID
     prompt: full,
     refs,
     aspectRatio: vertical ? '9:16' : '16:9',
-    projectUrl
+    projectUrl,
+    profileId,
+    accountPath
   });
   if (buffer.length < 5000) throw new Error('imagem do Flow muito pequena');
   fs.writeFileSync(filePath, buffer);

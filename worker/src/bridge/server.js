@@ -22,7 +22,8 @@ const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
 const jobs = new Map();
 const runningActions = new Map(); // projectId -> etapa em andamento
 let lastPollAt = 0;
-const pollers = new Map(); // versão -> timestamp da última consulta
+const pollers = new Map(); // chave perfil|versão -> {version, profileId, at}
+const profilesRegistry = new Map(); // profileId -> {account, credits, projectId, modelo, updatedAt}
 
 function json(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json' });
@@ -83,11 +84,32 @@ function isNewer(a, b) {
 // Só a versão mais nova ativa pode pegar trabalhos (evita a extensão antiga roubar o job).
 function newestActiveVersion() {
   let best = null;
-  for (const [v, at] of pollers.entries()) {
-    if (Date.now() - at > 6000) continue;
-    if (!best || isNewer(v, best)) best = v;
+  for (const p of pollers.values()) {
+    if (Date.now() - p.at > 6000) continue;
+    if (!best || isNewer(p.version, best)) best = p.version;
   }
   return best;
+}
+
+function listProfiles() {
+  const map = new Map();
+  for (const p of pollers.values()) {
+    if (Date.now() - p.at > 15000) continue;
+    map.set(p.profileId, { profileId: p.profileId, version: p.version, lastSeenAt: p.at });
+  }
+  for (const [pid, reg] of profilesRegistry.entries()) {
+    const existing = map.get(pid) || { profileId: pid, version: reg.version || '', lastSeenAt: 0 };
+    map.set(pid, {
+      ...existing,
+      account: reg.account || '',
+      credits: reg.credits ?? null,
+      projectId: reg.projectId || '',
+      modelo: reg.modelo || '',
+      updatedAt: reg.updatedAt || 0,
+      lastSeenAt: existing.lastSeenAt || reg.updatedAt || 0
+    });
+  }
+  return [...map.values()].sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
 }
 
 function readBody(req) {
@@ -128,15 +150,18 @@ const server = http.createServer(async (req, res) => {
       const pending = [...jobs.values()].filter((j) => j.status === 'pending').length;
       const running = [...jobs.values()].filter((j) => j.status === 'running').length;
       const extensionConnected = Date.now() - lastPollAt < 6000;
-      const activeVersions = [...pollers.entries()]
-        .filter(([, at]) => Date.now() - at < 6000)
-        .map(([v]) => v);
+      const activeVersions = [...new Set(
+        [...pollers.values()]
+          .filter((p) => Date.now() - p.at < 6000)
+          .map((p) => p.version)
+      )];
       return json(res, 200, {
         ok: true,
         pending,
         running,
         extensionConnected,
         activeVersions,
+        profiles: listProfiles(),
         lastPollAt,
         geminiApiConfigured: geminiApiConfigured(),
         textProvider: geminiApiConfigured() ? 'api-local' : 'extensao'
@@ -151,6 +176,7 @@ const server = http.createServer(async (req, res) => {
         id,
         type: body.type,
         payload: body.payload || {},
+        targetProfile: body.payload?.profileId || null,
         status: 'pending',
         createdAt: Date.now()
       });
@@ -164,7 +190,8 @@ const server = http.createServer(async (req, res) => {
         .map((c) => c.trim())
         .filter(Boolean);
       const version = url.searchParams.get('v') || 'antiga';
-      pollers.set(version, Date.now());
+      const profileId = url.searchParams.get('profile') || version;
+      pollers.set(`${profileId}|${version}`, { version, profileId, at: Date.now() });
 
       // a versão antiga não pode reivindicar jobs enquanto a nova estiver ativa
       const newest = newestActiveVersion();
@@ -174,7 +201,11 @@ const server = http.createServer(async (req, res) => {
       }
 
       const job = [...jobs.values()].find(
-        (j) => j.status === 'pending' && caps.length > 0 && caps.includes(j.type)
+        (j) =>
+          j.status === 'pending' &&
+          caps.length > 0 &&
+          caps.includes(j.type) &&
+          (!j.targetProfile || j.targetProfile === profileId)
       );
       if (!job) {
         res.writeHead(204, { 'X-Bridge-Version': version });
@@ -182,7 +213,8 @@ const server = http.createServer(async (req, res) => {
       }
       job.status = 'running';
       job.startedAt = Date.now();
-      job.claimedBy = version || 'unknown';
+      job.claimedBy = profileId || version || 'unknown';
+      job.claimedVersion = version;
       return json(res, 200, { id: job.id, type: job.type, payload: job.payload });
     }
 
@@ -194,6 +226,19 @@ const server = http.createServer(async (req, res) => {
       job.result = body.data ?? null;
       job.error = body.error || null;
       job.finishedAt = Date.now();
+
+      // Aprende conta/créditos do perfil que respondeu ao flow_info (pool de contas).
+      if (job.type === 'flow_info' && body.ok && body.data && job.claimedBy) {
+        profilesRegistry.set(job.claimedBy, {
+          profileId: job.claimedBy,
+          version: job.claimedVersion || '',
+          account: body.data.email || body.data.conta || '',
+          credits: body.data.creditos ?? null,
+          projectId: body.data.projeto || '',
+          modelo: body.data.modelo?.key || '',
+          updatedAt: Date.now()
+        });
+      }
       return json(res, 200, { ok: true });
     }
 
@@ -210,6 +255,40 @@ const server = http.createServer(async (req, res) => {
         job.finishedAt = Date.now();
       }
       return json(res, 200, job);
+    }
+
+    if (url.pathname === '/register' && req.method === 'POST') {
+      const body = await readBody(req);
+      const pid = body.profileId || body.version || 'unknown';
+      profilesRegistry.set(pid, {
+        profileId: pid,
+        version: body.version || '',
+        account: body.account || '',
+        credits: body.credits ?? null,
+        projectId: body.projectId || '',
+        modelo: body.modelo || '',
+        updatedAt: Date.now()
+      });
+      return json(res, 200, { ok: true });
+    }
+
+    // Abre a tela de login do Google (Adicionar conta) num perfil da extensão.
+    // O usuário faz login ali; a nova sessão do Flow (/u/N ou outro perfil)
+    // passa a aparecer na pool de contas automaticamente.
+    if (url.pathname === '/api/accounts/add' && req.method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const id = randomUUID();
+      jobs.set(id, {
+        id,
+        type: 'open_url',
+        payload: {
+          url: 'https://accounts.google.com/AddSession?continue=https%3A%2F%2Fflow.google.com%2F'
+        },
+        targetProfile: body.profileId || null,
+        status: 'pending',
+        createdAt: Date.now()
+      });
+      return json(res, 200, { id, profileId: body.profileId || null });
     }
 
     // ---- Biblioteca de avatares ----

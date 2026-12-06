@@ -81,6 +81,21 @@
       <p id="tkStepHint" class="text-[11px] text-zinc-400 mt-1.5">Cole o link e/ou envie imagens de estilo para começar.</p>
     </div>
 
+    <!-- Contas do Flow (pool para rodízio por créditos) -->
+    <div class="bg-card border border-border rounded-2xl p-3 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-[11px] font-semibold text-zinc-200">Contas do Flow</p>
+        <div class="flex gap-1.5">
+          <button type="button" onclick="tkLoadAccounts()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">Atualizar</button>
+          <button type="button" onclick="tkAddAccount('')" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">＋ Adicionar conta Google</button>
+        </div>
+      </div>
+      <div id="tkAccountsList" class="space-y-1.5">
+        <p class="text-[11px] text-zinc-500">Carregando contas…</p>
+      </div>
+      <p class="text-[10px] text-zinc-500">Cada conta logada (neste perfil ou em outro perfil do Chrome com a extensão) entra na pool: o sistema gera na conta com créditos e troca sozinho se uma acabar.</p>
+    </div>
+
     <section id="panelTikTok" class="space-y-4">
       <!-- Passo 1: referência + estilo -->
       <div class="bg-card border border-border rounded-2xl p-4 space-y-3">
@@ -1113,6 +1128,53 @@
       }
     };
 
+    // Contas/perfis conectados à ponte (pool de rodízio por créditos)
+    async function tkLoadAccounts() {
+      const box = document.getElementById('tkAccountsList');
+      if (!box) return;
+      try {
+        const h = await tkApi('/health');
+        const profiles = h.profiles || [];
+        if (!profiles.length) {
+          box.innerHTML = '<p class="text-[11px] text-zinc-500">Nenhum perfil com a extensão online. Abra o Chrome com o GerVid Bridge e uma aba do Flow.</p>';
+          return;
+        }
+        const now = Date.now();
+        box.innerHTML = profiles.map((p) => {
+          const online = p.lastSeenAt && now - p.lastSeenAt < 15000;
+          const label = p.account || `Perfil ${String(p.profileId).slice(0, 8)}…`;
+          const credits = p.credits == null ? 'créditos ?' : `${p.credits} créditos`;
+          return `
+            <div class="flex items-center justify-between gap-2 bg-bg border border-border rounded-xl px-3 py-2">
+              <div class="min-w-0">
+                <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}</p>
+                <p class="text-[10px] ${online ? 'text-emerald-400' : 'text-zinc-500'}">${online ? 'online' : 'offline'} · ${credits}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}</p>
+              </div>
+              <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')"
+                class="tk-pressable shrink-0 px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
+                ＋ conta
+              </button>
+            </div>`;
+        }).join('');
+      } catch {
+        box.innerHTML = '<p class="text-[11px] text-zinc-500">Ponte offline. Inicie com: npm run bridge (na pasta worker).</p>';
+      }
+    }
+
+    window.tkAddAccount = async function (profileId) {
+      try {
+        await tkApi('/api/accounts/add', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId: profileId || '' })
+        });
+        tkSetStatus('Tela de login do Google aberta no perfil da extensão. Faça login na nova conta e abra o Flow nela.', 'ok');
+        setTimeout(tkLoadAccounts, 4000);
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
     async function tkLoadAvatars() {
       const box = document.getElementById('tkAvatarList');
       if (!box) return;
@@ -1531,6 +1593,7 @@
     tkRenderAnimationMode();
     tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
     tkLoadAvatars();
+    tkLoadAccounts();
   </script>
 </body>
 </html>

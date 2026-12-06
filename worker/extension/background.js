@@ -2,18 +2,37 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.7.7';
+const VERSION = '0.8.0';
 const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_image', 'flow_info', 'flow_open_project', 'flow_diag', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let busy = false;
+let PROFILE_ID = '';
+
+// Cada perfil do Chrome é uma conta da pool: este ID persistido identifica
+// este perfil para a ponte (rodízio de contas por créditos).
+async function ensureProfileId() {
+  if (PROFILE_ID) return PROFILE_ID;
+  try {
+    const stored = await chrome.storage.local.get('gvProfileId');
+    PROFILE_ID = stored.gvProfileId || '';
+    if (!PROFILE_ID) {
+      PROFILE_ID = crypto.randomUUID();
+      await chrome.storage.local.set({ gvProfileId: PROFILE_ID });
+    }
+  } catch {
+    PROFILE_ID = 'perfil-local';
+  }
+  return PROFILE_ID;
+}
 
 async function poll() {
   if (busy) return;
   busy = true;
   try {
-    const res = await fetch(`${BRIDGE}/next?caps=${CAPS}&v=${VERSION}`);
+    const profileId = await ensureProfileId();
+    const res = await fetch(`${BRIDGE}/next?caps=${CAPS}&v=${VERSION}&profile=${encodeURIComponent(profileId)}`);
     if (res.status !== 200) return;
     const job = await res.json();
     let out;
@@ -76,10 +95,21 @@ function patternMatches(url, pattern) {
   return new RegExp(`^${escaped}$`).test(url);
 }
 
-async function getFlowTab(projectUrl = '') {
-  const wantedId = String(projectUrl || '').match(/project\/([0-9a-fA-F-]{36})/)?.[1] || '';
+async function getFlowTab(projectUrl = '', accountPath = '') {
+  const wantedId = String(projectUrl || '').match(/project\/([0-9a-f-]{36})/)?.[1] || '';
   const tabs = await chrome.tabs.query({ url: ['https://flow.google.com/*'] });
-  const usable = tabs.filter((t) => /\/project\/[0-9a-f-]{36}/i.test(t.url || ''));
+  const allUsable = tabs.filter((t) => /\/project\/[0-9a-f-]{36}/i.test(t.url || ''));
+  // Sessão da conta dentro do perfil (/u/N): prefere a aba dessa conta.
+  const byAccount = accountPath
+    ? allUsable.filter((t) => {
+        try {
+          return new URL(t.url).pathname.startsWith(`${accountPath}/`);
+        } catch {
+          return false;
+        }
+      })
+    : [];
+  const usable = byAccount.length ? byAccount : allUsable;
   const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
 
   const choose = usable.find((t) => wantedId && (t.url || '').includes(wantedId))
@@ -173,7 +203,7 @@ async function runJob(job) {
   }
 
   if (job.type === 'flow_diag') {
-    const tabId = await getFlowTab(job.payload?.projectUrl || '');
+    const tabId = await getFlowTab(job.payload?.projectUrl || '', job.payload?.accountPath || '');
     const state = await ensureFlowMain(tabId);
     return { ok: true, data: { tabId, ...state } };
   }
@@ -181,7 +211,7 @@ async function runJob(job) {
   // Trabalhos do Flow rodam pelo content script da aba do projeto (executor MAIN).
   const FLOW_TYPES = ['flow_animate', 'flow_info', 'flow_image', 'flow_open_project'];
   if (FLOW_TYPES.includes(job.type)) {
-    const tabId = await getFlowTab(job.payload?.projectUrl || '');
+    const tabId = await getFlowTab(job.payload?.projectUrl || '', job.payload?.accountPath || '');
     await ensureFlowMain(tabId);
     await sleep(800 + Math.random() * 800);
     const msg = { type: 'gv_job', job };

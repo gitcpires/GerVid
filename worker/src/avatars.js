@@ -3,7 +3,7 @@ import path from 'node:path';
 import { PROJECTS_DIR } from './config.js';
 import { getProject, loadStyleImages, saveProject } from './director.js';
 import { generateImageViaFlow, generateImageWithRefs } from './images.js';
-import { ensureFlowProject } from './analyze.js';
+import { ensureFlowProject, pickFlowProfile } from './analyze.js';
 
 // Avatares dos personagens: retrato gerado no Flow para cada personagem do roteiro.
 // Depois de aprovados, viram referência fixa nas imagens de todas as cenas.
@@ -80,7 +80,21 @@ export async function generateProjectAvatars(id, { force = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
 
   try {
-    const opened = await ensureFlowProject({ projectUrl: project.flowProjectUrl || '' });
+    const picked = await pickFlowProfile({ projectUrl: '' }).catch(() => null);
+    if (picked) {
+      project.flowAccountProfile = picked.profileId || '';
+      project.flowAccountPath = picked.info?.conta || '';
+      if (picked.info?.projeto) project.flowProjectUrl = picked.info.projeto;
+      saveProject(project);
+    }
+  } catch {}
+
+  try {
+    const opened = await ensureFlowProject({
+      projectUrl: project.flowProjectUrl || '',
+      profileId: project.flowAccountProfile || '',
+      accountPath: project.flowAccountPath || ''
+    });
     if (opened?.projectUrl && !project.flowProjectUrl) {
       project.flowProjectUrl = opened.projectUrl;
       saveProject(project);
@@ -130,7 +144,9 @@ export async function generateProjectAvatars(id, { force = false } = {}) {
         generated = await generateImageViaFlow(prompt, styleRefs, file, {
           width: 1080,
           height: 1920,
-          projectUrl: project.flowProjectUrl || ''
+          projectUrl: project.flowProjectUrl || '',
+          profileId: project.flowAccountProfile || '',
+          accountPath: project.flowAccountPath || ''
         });
       } catch (e) {
         // Ex.: cota diária do modelo de imagem do Flow. Gera pelo Gemini e segue.

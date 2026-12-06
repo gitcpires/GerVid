@@ -341,9 +341,44 @@ async function fetchImage(src) {
 }
 
 // Garante um projeto do Flow aberto na aba (cria um novo se não houver nenhum).
-export async function ensureFlowProject({ projectUrl = '' } = {}) {
-  const result = await enqueueAndWait('flow_open_project', { projectUrl }, 180);
+export async function ensureFlowProject({ projectUrl = '', profileId = '', accountPath = '' } = {}) {
+  const payload = { projectUrl, ...(profileId ? { profileId } : {}), ...(accountPath ? { accountPath } : {}) };
+  const result = await enqueueAndWait('flow_open_project', payload, 180);
   return result?.data || result || {};
+}
+
+export async function getFlowProfiles() {
+  const health = await bridgeHealth();
+  return health?.profiles || [];
+}
+
+// Escolhe a conta/perfil do Chrome com créditos para gerar (pool de contas).
+// Consulta cada perfil online (flow_info direcionado) e devolve o primeiro
+// com projeto+modelo e créditos >= custo do clipe. Sem perfis, usa qualquer um.
+export async function pickFlowProfile({ excludeProfile = '', aspectRatio = '9:16', maxCreditsPerClip = 10, projectUrl = '' } = {}) {
+  let profiles = [];
+  try {
+    profiles = await getFlowProfiles();
+  } catch {}
+
+  const now = Date.now();
+  const candidates = (profiles || [])
+    .filter((p) => p.profileId && p.profileId !== excludeProfile && (!p.lastSeenAt || now - p.lastSeenAt < 15000))
+    .sort((a, b) => ((b.credits ?? -1) - (a.credits ?? -1)) || ((b.lastSeenAt || 0) - (a.lastSeenAt || 0)));
+
+  const attempts = [...candidates.map((p) => p.profileId), ''];
+  for (const profileId of attempts) {
+    try {
+      const info = await getFlowInfo({ projectUrl, aspectRatio, maxCreditsPerClip, profileId });
+      if (info?.ok && info.projeto && info.modelo) {
+        const need = info.modelo.custoMinimo ?? 0;
+        if (info.creditos == null || info.creditos >= need) {
+          return { profileId: profileId || null, info };
+        }
+      }
+    } catch {}
+  }
+  return null;
 }
 
 // Diagnóstico da aba do Flow (projeto, trap, WIZ e executor MAIN), sem gerar nada.
@@ -353,14 +388,15 @@ export async function getFlowDiag({ projectUrl = '' } = {}) {
 }
 
 // Consulta projeto/modelo/créditos do Flow sem gerar nada (leitura).
-export async function getFlowInfo({ projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
-  const result = await enqueueAndWait('flow_info', { projectUrl, aspectRatio, maxCreditsPerClip }, 180);
+export async function getFlowInfo({ projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10, profileId = '', accountPath = '' } = {}) {
+  const payload = { projectUrl, aspectRatio, maxCreditsPerClip, ...(profileId ? { profileId } : {}), ...(accountPath ? { accountPath } : {}) };
+  const result = await enqueueAndWait('flow_info', payload, 180);
   return result?.data || result || {};
 }
 
 // Gera o primeiro quadro dentro do Flow (Nano Banana), com referências de estilo.
 // Devolve Buffer + mediaId para animar em seguida sem reenviar a imagem.
-export async function generateImageViaFlowRefs({ prompt, refs = [], aspectRatio = '9:16', projectUrl = '' } = {}) {
+export async function generateImageViaFlowRefs({ prompt, refs = [], aspectRatio = '9:16', projectUrl = '', profileId = '', accountPath = '' } = {}) {
   if (!prompt) throw new Error('Prompt de imagem do Flow vazio.');
   const result = await enqueueAndWait(
     'flow_image',
@@ -372,7 +408,9 @@ export async function generateImageViaFlowRefs({ prompt, refs = [], aspectRatio 
         name: img.name || `ref${i + 1}.jpg`
       })),
       aspectRatio,
-      projectUrl
+      projectUrl,
+      ...(profileId ? { profileId } : {}),
+      ...(accountPath ? { accountPath } : {})
     },
     420
   );
@@ -390,7 +428,7 @@ export async function generateImageViaFlowRefs({ prompt, refs = [], aspectRatio 
 // Anima um primeiro quadro no Flow/Veo e devolve o Buffer do MP4.
 // Aceita a imagem em base64 (upload) ou um mediaId já criado no projeto do Flow.
 // Sem retry automático: repetir após timeout poderia gastar créditos duas vezes.
-export async function animateImageViaFlow({ prompt, image = null, imageMediaId = '', projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
+export async function animateImageViaFlow({ prompt, image = null, imageMediaId = '', projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10, profileId = '', accountPath = '' } = {}) {
   if (!prompt) throw new Error('Prompt de animação do Flow vazio.');
   if (!image?.b64 && !imageMediaId) throw new Error('Imagem da cena não recebida para animar no Flow.');
 
@@ -404,7 +442,9 @@ export async function animateImageViaFlow({ prompt, image = null, imageMediaId =
       imageMediaId,
       projectUrl,
       aspectRatio,
-      maxCreditsPerClip
+      maxCreditsPerClip,
+      ...(profileId ? { profileId } : {}),
+      ...(accountPath ? { accountPath } : {})
     },
     900
   );

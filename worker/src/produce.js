@@ -16,7 +16,7 @@ import {
   renderScene
 } from './video.js';
 import { addMusic, generateDarkMusic } from './music.js';
-import { animateImageViaFlow, ensureFlowProject, getFlowInfo } from './analyze.js';
+import { animateImageViaFlow, ensureFlowProject, getFlowInfo, pickFlowProfile } from './analyze.js';
 
 function fileReady(file, minBytes = 1) {
   try {
@@ -282,16 +282,39 @@ export async function produceProject(id, {
         message: 'Verificando projeto, modelo e créditos do Flow...'
       });
       try {
-        const opened = await ensureFlowProject({ projectUrl: project.flowProjectUrl });
+        const opened = await ensureFlowProject({
+          projectUrl: project.flowProjectUrl,
+          profileId: project.flowAccountProfile || '',
+          accountPath: project.flowAccountPath || ''
+        });
         if (opened?.projectUrl && !project.flowProjectUrl) project.flowProjectUrl = opened.projectUrl;
       } catch (e) {
         console.warn(`[flow] abertura automática do projeto falhou (${e.message}); seguindo para a verificação...`);
       }
-      const flowInfo = await getFlowInfo({
-        projectUrl: project.flowProjectUrl,
-        aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
-        maxCreditsPerClip: flowMaxCreditsPerClip
-      });
+      // Pool de contas: escolhe o perfil/conta do Chrome com créditos para gerar.
+      let flowInfo = null;
+      try {
+        const picked = await pickFlowProfile({
+          aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
+          maxCreditsPerClip: flowMaxCreditsPerClip,
+          projectUrl: ''
+        });
+        if (picked) {
+          project.flowAccountProfile = picked.profileId || '';
+          project.flowAccountPath = picked.info.conta || '';
+          if (picked.info.projeto) project.flowProjectUrl = picked.info.projeto;
+          flowInfo = picked.info;
+        }
+      } catch {}
+      if (!flowInfo) {
+        flowInfo = await getFlowInfo({
+          projectUrl: project.flowProjectUrl,
+          aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
+          maxCreditsPerClip: flowMaxCreditsPerClip,
+          profileId: project.flowAccountProfile || '',
+          accountPath: project.flowAccountPath || ''
+        });
+      }
       if (!flowInfo.ok || !flowInfo.projeto) {
         throw new Error(flowInfo.erro || 'Abra um projeto do Flow na aba do Flow e tente novamente.');
       }
@@ -352,7 +375,9 @@ export async function produceProject(id, {
           const generated = await generateImageViaFlow(imagePrompt, [...imageRefs, ...chainRefs], image, {
             width,
             height,
-            projectUrl: project.flowProjectUrl
+            projectUrl: project.flowProjectUrl,
+            profileId: project.flowAccountProfile || '',
+            accountPath: project.flowAccountPath || ''
           });
           project.flowScenes[i] = {
             ...(project.flowScenes[i] || {}),
@@ -410,13 +435,15 @@ export async function produceProject(id, {
 
     if (!fileReady(flowRaw, 10000)) {
       const firstFrameMediaId = project.flowScenes[i]?.firstFrameMediaId || '';
-      const tryAnimate = (prompt) => animateImageViaFlow({
+      const tryAnimate = (prompt, { useMediaId = true } = {}) => animateImageViaFlow({
         prompt,
-        image: firstFrameMediaId ? null : imagePayload(image),
-        imageMediaId: firstFrameMediaId,
+        image: useMediaId && firstFrameMediaId ? null : imagePayload(image),
+        imageMediaId: useMediaId ? firstFrameMediaId : '',
         projectUrl: project.flowProjectUrl,
         aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
-        maxCreditsPerClip: flowMaxCreditsPerClip
+        maxCreditsPerClip: flowMaxCreditsPerClip,
+        profileId: project.flowAccountProfile || '',
+        accountPath: project.flowAccountPath || ''
       });
 
       let animated = null;
@@ -425,7 +452,28 @@ export async function produceProject(id, {
         animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio), locks));
       } catch (e) {
         flowError = e;
-        if (/FILTER|PUBLIC_ERROR/i.test(String(e.message || ''))) {
+        const msg = String(e.message || '');
+        if (/QUOTA|CREDIT|INSUFFICIENT|PER_MODEL/i.test(msg)) {
+          // Conta atual sem créditos/cota: troca para a próxima conta da pool e tenta de novo.
+          console.warn(`[flow] cena ${i + 1} sem créditos na conta atual (${msg}); buscando outra conta...`);
+          try {
+            const next = await pickFlowProfile({
+              excludeProfile: project.flowAccountProfile || '',
+              aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
+              maxCreditsPerClip: flowMaxCreditsPerClip,
+              projectUrl: ''
+            });
+            if (next) {
+              project.flowAccountProfile = next.profileId || '';
+              project.flowAccountPath = next.info.conta || '';
+              if (next.info.projeto) project.flowProjectUrl = next.info.projeto;
+              saveProject(project);
+              animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio), locks), { useMediaId: false });
+            }
+          } catch (e2) {
+            flowError = e2;
+          }
+        } else if (/FILTER|PUBLIC_ERROR/i.test(msg)) {
           console.warn(`[flow] cena ${i + 1} barrada pelo filtro (${e.message}); tentando prompt reformulado...`);
           try {
             animated = await tryAnimate(withLocks(sanitizeFlowPrompt(scene, useFlowAudio), locks));
