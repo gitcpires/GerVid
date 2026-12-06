@@ -2,8 +2,8 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.7.1';
-const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_info', 'open_url'].join(',');
+const VERSION = '0.7.2';
+const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_info', 'flow_diag', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -106,6 +106,55 @@ async function getFlowTab(projectUrl = '') {
   return tab.id;
 }
 
+async function readFlowMainState(tabId) {
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: () => ({
+      href: location.href,
+      bridge: !!window.__gervidFlowBridgeV1,
+      trap: !!window.__gervidFlowTrapV1,
+      trapExec: typeof window.__gervidFlowTrapV1?.exec === 'function',
+      trapError: window.__gervidFlowTrapV1?.error || '',
+      wiz: !!window.WIZ_global_data?.SNlM0e,
+      proj: (location.href.match(/project\/([0-9a-f-]{36})/i) || [])[1] || ''
+    })
+  });
+  return res?.result || null;
+}
+
+async function ensureFlowMain(tabId) {
+  let before = null;
+  let error = '';
+  try {
+    before = await readFlowMainState(tabId);
+  } catch (e) {
+    error = String((e && e.message) || e);
+  }
+  if (before?.bridge) return { before, injected: false, after: before, error };
+
+  let injected = false;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['flow-trap.js', 'flow-main.js'],
+      world: 'MAIN'
+    });
+    injected = true;
+    await sleep(600);
+  } catch (e) {
+    error = String((e && e.message) || e);
+  }
+
+  let after = before;
+  try {
+    after = await readFlowMainState(tabId);
+  } catch (e) {
+    error = String((e && e.message) || e);
+  }
+  return { before, injected, after, error };
+}
+
 async function runJob(job) {
   // Trabalhos do Gemini rodam no content script da aba (não morrem com o service worker).
   const GEMINI_TYPES = ['gemini_ask', 'gemini_ask_images', 'gemini_image', 'gemini_image_ref', 'gemini_read'];
@@ -123,10 +172,17 @@ async function runJob(job) {
     return { ok: true, queued: true };
   }
 
+  if (job.type === 'flow_diag') {
+    const tabId = await getFlowTab(job.payload?.projectUrl || '');
+    const state = await ensureFlowMain(tabId);
+    return { ok: true, data: { tabId, ...state } };
+  }
+
   // Trabalhos do Flow rodam pelo content script da aba do projeto (executor MAIN).
   const FLOW_TYPES = ['flow_animate', 'flow_info'];
   if (FLOW_TYPES.includes(job.type)) {
     const tabId = await getFlowTab(job.payload?.projectUrl || '');
+    await ensureFlowMain(tabId);
     await sleep(800 + Math.random() * 800);
     const msg = { type: 'gv_job', job };
     try {

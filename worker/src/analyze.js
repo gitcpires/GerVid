@@ -340,6 +340,12 @@ async function fetchImage(src) {
   return { buffer: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || 'image/png' };
 }
 
+// Diagnóstico da aba do Flow (projeto, trap, WIZ e executor MAIN), sem gerar nada.
+export async function getFlowDiag({ projectUrl = '' } = {}) {
+  const result = await enqueueAndWait('flow_diag', { projectUrl }, 120);
+  return result?.data || result || {};
+}
+
 // Consulta projeto/modelo/créditos do Flow sem gerar nada (leitura).
 export async function getFlowInfo({ projectUrl = '', aspectRatio = '9:16', maxCreditsPerClip = 10 } = {}) {
   const result = await enqueueAndWait('flow_info', { projectUrl, aspectRatio, maxCreditsPerClip }, 180);
