@@ -112,13 +112,13 @@ export function parseIdeas(text) {
   const sections = splitSections(text, /(?:^|\n)\s*(?:IDEIA|IDEA)\s*(\d+)\s*[:.\-]?\s*/i);
   const ideas = [];
   for (const s of sections) {
-    const f = parseFields(s.body, ['TITULO', 'GANCHO', 'PREMISSA', 'VIRADA']);
+    const f = parseFields(s.body, ['TITULO', 'GANCHO', 'PREMISSA', 'FECHAMENTO', 'DESFECHO', 'VIRADA']);
     if (!f.TITULO && !f.GANCHO && !f.PREMISSA) continue;
     ideas.push({
       titulo: f.TITULO || '',
       gancho: f.GANCHO || '',
       premissa: f.PREMISSA || '',
-      virada: f.VIRADA || ''
+      virada: f.FECHAMENTO || f.DESFECHO || f.VIRADA || ''
     });
   }
   return ideas;
@@ -457,10 +457,12 @@ export async function suggestIdeas(id) {
   const prompt = [
     'Você é um roteirista de vídeos virais para TikTok.',
     `Com base nesta análise de estilo e referência, proponha EXATAMENTE 3 ideias ORIGINAIS de vídeo de ${project.duration} segundos para TikTok (9:16, narração em português do Brasil).`,
-    'As histórias devem ser novas (não copie a do vídeo de referência), mas seguir FIELMENTE o gênero, o tom, o ritmo e o universo visual da análise (humor, musical, infantil, suspense, terror, romance, educativo etc. — o que a referência for).',
-    'NÃO force mistério/terror se a referência não for desse estilo; os títulos também devem combinar com o tom da referência.',
-    'As pessoas das ideias devem ser DIFERENTES das do vídeo de referência (outra aparência e roupas); copie só o papel na história e o estilo.',
-    'Cada ideia precisa de um gancho forte para os primeiros 2 segundos, no estilo do gancho da referência.',
+    'As histórias devem ser novas (não copie a do vídeo de referência nem os beats dela), mas seguir FIELMENTE o gênero, o tom, o ritmo, o universo visual e o MESMO formato de gancho da análise (o que a referência for: infantil, musical, humor, suspense etc.).',
+    'NÃO force mistério/terror/segredo se a referência não for desse estilo; evite as palavras mistério/escondido/segredo nos títulos salvo se o tom da referência for suspense.',
+    'As 3 ideias devem ser BEM DIFERENTES entre si: cenários diferentes, ações centrais diferentes e fechamentos diferentes. NÃO repita o mesmo esqueleto nas três (por exemplo, "objeto que se mexe sozinho -> perseguição -> revelação surpresa"). Varie os mecanismos: brincadeira/desafio com regra, construção, corrida/cooperação, número musical/coreografia, transformação visual, cuidado/brincadeira com bicho — o que combinar com o universo da referência.',
+    'Cada PREMISSA deve mostrar uma ação visual concreta em 3 passos (tentativa, tentativa maior ou mais engraçada, payoff), usando objetos e cores do cenário da análise, no ritmo dela.',
+    'As pessoas/bichinhos das ideias devem ser DIFERENTES dos do vídeo de referência (outra aparência e roupas); copie só o papel na história e o estilo.',
+    'Cada GANCHO deve copiar o FORMATO do gancho da análise (ex.: close expressivo + movimento imediato + cores vibrantes) com assunto novo, forte nos primeiros 2 segundos.',
     'Análise:',
     analysisSummary(project.analysis),
     'NÃO use JSON e NÃO use markdown. Responda APENAS no formato abaixo, com os 3 blocos (IDEIA 1, IDEIA 2, IDEIA 3):',
@@ -468,21 +470,21 @@ export async function suggestIdeas(id) {
     'TITULO: (máximo 10 palavras)',
     'GANCHO: (uma frase de efeito para os 2 primeiros segundos)',
     'PREMISSA: (2 a 3 frases contando a história)',
-    'VIRADA: (a revelação final)',
+    'FECHAMENTO: (fechamento no tom da referência: punchline de humor, descoberta infantil, número musical, payoff de suspense...)',
     '',
     'IDEIA 2',
     'TITULO: ...',
     'GANCHO: ...',
     'PREMISSA: ...',
-    'VIRADA: ...',
+    'FECHAMENTO: ...',
     '',
     'IDEIA 3',
     'TITULO: ...',
     'GANCHO: ...',
     'PREMISSA: ...',
-    'VIRADA: ...',
+    'FECHAMENTO: ...',
     '',
-    'Não escreva nada antes de "IDEIA 1" nem depois da última VIRADA.'
+    'Não escreva nada antes de "IDEIA 1" nem depois do último FECHAMENTO.'
   ].join('\n');
 
   const answer = await askGeminiBest(prompt, { timeoutSec: 600, maxOutputTokens: 8192 });
@@ -549,7 +551,7 @@ export async function expandIdea(id, index) {
     '- Se a referência tiver estilo musical, inclua elementos visuais de musical nas descrições (coreografia, figurino de palco, expressão), mas a narração continua sendo apenas a voz do narrador.',
     '- IMAGEM é o prompt do primeiro quadro, em INGLÊS, cinematográfico e coerente com o estilo.',
     `- VIDEO é o prompt do movimento de câmera e da ação, em INGLÊS, para animar esse primeiro quadro em ${videoSeconds} no Veo/Flow. Descreva uma ação contínua, sem cortes.`,
-    '- A história precisa de gancho nos primeiros 2 segundos, escalada e virada final.',
+    '- A história precisa de gancho nos primeiros 2 segundos NO ESTILO do gancho da análise, desenvolvimento no ritmo dela e fechamento/payoff no tom dela (não force virada de mistério se o tom for infantil, humor ou musical).',
     'NÃO use JSON e NÃO use markdown. Responda APENAS no formato abaixo:',
     'TITULO: ...',
     'DESCRICAO: ...',
