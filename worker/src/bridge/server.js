@@ -344,14 +344,15 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const pid = body.profileId || body.version || 'unknown';
       const accountPath = body.accountPath || '';
+      const existing = profilesRegistry.get(`${pid}|${accountPath}`);
       profilesRegistry.set(`${pid}|${accountPath}`, {
         profileId: pid,
         accountPath,
-        version: body.version || '',
-        account: body.account || '',
-        credits: body.credits ?? null,
-        projectId: body.projectId || '',
-        modelo: body.modelo || '',
+        version: body.version || existing?.version || '',
+        account: body.account || existing?.account || '',
+        credits: body.credits ?? existing?.credits ?? null,
+        projectId: body.projectId || existing?.projectId || '',
+        modelo: body.modelo || existing?.modelo || '',
         updatedAt: Date.now()
       });
       saveAccountsState();

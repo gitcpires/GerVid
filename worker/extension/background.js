@@ -2,7 +2,7 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_image', 'flow_info', 'flow_open_project', 'flow_diag', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,11 +27,63 @@ async function ensureProfileId() {
   return PROFILE_ID;
 }
 
+let lastDiscoverAt = 0;
+
+// Descobre as sessões do Flow abertas neste perfil (inclusive contas recém-logadas
+// em /u/N) e cadastra cada uma na ponte — assim a conta nova aparece na lista
+// do painel mesmo antes da primeira consulta de créditos.
+async function discoverFlowSessions(force = false) {
+  const now = Date.now();
+  if (!force && now - lastDiscoverAt < 15000) return;
+  lastDiscoverAt = now;
+
+  let profileId = '';
+  try {
+    profileId = await ensureProfileId();
+  } catch {
+    return;
+  }
+
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: ['https://flow.google.com/*'] });
+  } catch {
+    return;
+  }
+
+  for (const tab of tabs) {
+    if (!tab.id) continue;
+    try {
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: () => {
+          const el = [...document.querySelectorAll('[aria-label]')]
+            .find((x) => /@/.test(x.getAttribute('aria-label') || '') && /Google/.test(x.getAttribute('aria-label') || ''));
+          const email = el ? ((el.getAttribute('aria-label').match(/[\w.+-]+@[\w.-]+/) || [])[0] || '') : '';
+          return { href: location.href, email };
+        }
+      });
+      const info = res?.result;
+      if (!info?.href) continue;
+      const u = new URL(info.href);
+      const accountPath = (u.pathname.match(/^\/u\/\d+/) || [])[0] || '';
+      const projectId = (info.href.match(/project\/([0-9a-f-]{36})/i) || [])[1] || '';
+      await fetch(`${BRIDGE}/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId, version: VERSION, account: info.email || '', accountPath, projectId })
+      }).catch(() => {});
+    } catch {}
+  }
+}
+
 async function poll() {
   if (busy) return;
   busy = true;
   try {
     const profileId = await ensureProfileId();
+    await discoverFlowSessions().catch(() => {});
     const res = await fetch(`${BRIDGE}/next?caps=${CAPS}&v=${VERSION}&profile=${encodeURIComponent(profileId)}`);
     if (res.status !== 200) return;
     const job = await res.json();
@@ -110,6 +162,7 @@ async function getFlowTab(projectUrl = '', accountPath = '') {
       })
     : [];
   const usable = byAccount.length ? byAccount : allUsable;
+  usable.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
   const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
 
   const choose = usable.find((t) => wantedId && (t.url || '').includes(wantedId))
