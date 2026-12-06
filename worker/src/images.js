@@ -3,8 +3,10 @@ import { IMAGES, VIDEO } from './config.js';
 import { execFileP, retry } from './util.js';
 import { bridgeAvailable, generateImageViaFlowRefs, generateImageViaGemini, generateImageViaGeminiRefs } from './analyze.js';
 
+// Sufixo neutro: o meio/estilo (2D, pixel art, 3D, live-action, musical...)
+// vem do prompt e da trava de estilo da análise — nunca forçar um visual só.
 const STYLE_SUFFIX =
-  'cinematic, dramatic lighting, highly detailed, dark atmospheric digital painting, 35mm film look, no text, no watermark';
+  'highly detailed, consistent character design, clean composition, no text, no watermark';
 
 async function makePlaceholder(filePath, label, width = VIDEO.width, height = VIDEO.height) {
   console.warn(`[imagens] usando imagem reserva para: ${label}`);

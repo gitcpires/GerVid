@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { OUTPUT_DIR, platformConfig } from './config.js';
+import { OUTPUT_DIR, PROJECTS_DIR, platformConfig } from './config.js';
 import { slugify } from './util.js';
 import { getProject, loadStyleImages, saveProject } from './director.js';
 import { generateImageViaFlow, generateImageWithRefs } from './images.js';
@@ -177,6 +177,20 @@ export async function produceProject(id, {
   fs.mkdirSync(dir, { recursive: true });
 
   const styleRefs = loadStyleImages(project);
+  // Avatares aprovados do projeto entram primeiro: são a referência do personagem em todas as cenas.
+  const approvedAvatarRefs = (project.avatars || [])
+    .filter((a) => a.approved)
+    .map((a) => path.join(PROJECTS_DIR, project.id, a.file))
+    .filter((f) => fileReady(f, 5000))
+    .map((f) => {
+      try {
+        return imagePayload(f);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+  const imageRefs = [...approvedAvatarRefs, ...styleRefs];
   const total = script.cenas.length;
 
   project.animation = mode;
@@ -277,7 +291,7 @@ export async function produceProject(id, {
       percent: base,
       message: fileReady(image, 5000)
         ? `Cena ${i + 1}/${total}: imagem já pronta, reaproveitando...`
-        : `Cena ${i + 1}/${total}: gerando imagem (${styleRefs.length} referência(s))...`
+        : `Cena ${i + 1}/${total}: gerando imagem (${imageRefs.length} referência(s))...`
     });
     if (!fileReady(image, 5000)) {
       const imagePrompt = withLocks(scene.imagemPrompt, locks);
@@ -293,7 +307,7 @@ export async function produceProject(id, {
               } catch {}
             }
           }
-          const generated = await generateImageViaFlow(imagePrompt, [...styleRefs, ...chainRefs], image, {
+          const generated = await generateImageViaFlow(imagePrompt, [...imageRefs, ...chainRefs], image, {
             width,
             height,
             projectUrl: project.flowProjectUrl
@@ -307,10 +321,10 @@ export async function produceProject(id, {
           saveProject(project);
         } catch (e) {
           console.warn(`[flow] imagem no Flow falhou (${e.message}); usando Gemini com referências...`);
-          await generateImageWithRefs(imagePrompt, styleRefs, image, { width, height, seed: 1000 + i });
+          await generateImageWithRefs(imagePrompt, imageRefs, image, { width, height, seed: 1000 + i });
         }
       } else {
-        await generateImageWithRefs(imagePrompt, styleRefs, image, { width, height, seed: 1000 + i });
+        await generateImageWithRefs(imagePrompt, imageRefs, image, { width, height, seed: 1000 + i });
       }
     }
 

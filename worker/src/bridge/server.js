@@ -14,6 +14,7 @@ import {
 } from '../director.js';
 import { geminiApiConfigured } from '../analyze.js';
 import { produceProject } from '../produce.js';
+import { approveProjectAvatar, generateProjectAvatars } from '../avatars.js';
 import { AVATARS_DIR, PROJECTS_DIR } from '../config.js';
 import { slugify } from '../util.js';
 
@@ -243,6 +244,34 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Retrato de avatar de um personagem do projeto (preview no painel)
+    const avatarPreviewMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/avatar\/(\d+)$/);
+    if (avatarPreviewMatch && req.method === 'GET') {
+      try {
+        const id = decodeURIComponent(avatarPreviewMatch[1]);
+        const n = Number(avatarPreviewMatch[2]);
+        if (!Number.isInteger(n) || n < 1 || n > 50) return json(res, 400, { error: 'avatar inválido' });
+        const file = path.join(PROJECTS_DIR, id, 'avatars', `personagem-${String(n).padStart(2, '0')}.png`);
+        if (!fs.existsSync(file)) return json(res, 404, { error: 'avatar não encontrado' });
+        return serveImageFile(res, file);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
+
+    // Aprova/reprova um avatar criado para o projeto
+    const approveAvatarMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/avatars\/approve$/);
+    if (approveAvatarMatch && req.method === 'POST') {
+      try {
+        const id = decodeURIComponent(approveAvatarMatch[1]);
+        const body = await readBody(req);
+        const project = approveProjectAvatar(id, body.index, body.approved !== false);
+        return json(res, 200, { project });
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
+
     // Salva um quadro (ou imagem de estilo) do projeto na biblioteca de avatares
     const saveAvatarMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/save-avatar$/);
     if (saveAvatarMatch && req.method === 'POST') {
@@ -251,6 +280,11 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const project = getProject(id);
         const candidates = [];
+
+        const avatarIndex = Number(body.avatarIndex);
+        if (Number.isInteger(avatarIndex) && avatarIndex > 0) {
+          candidates.push(path.join(PROJECTS_DIR, id, 'avatars', `personagem-${String(avatarIndex).padStart(2, '0')}.png`));
+        }
 
         const sceneIndex = Number(body.sceneIndex);
         if (Number.isInteger(sceneIndex) && sceneIndex > 0 && project.output?.dir) {
@@ -315,7 +349,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { project });
     }
 
-    const apiMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(analyze|ideas|expand|produce))?$/);
+    const apiMatch = url.pathname.match(/^\/api\/projects\/([^/]+)(?:\/(analyze|ideas|expand|produce|avatars))?$/);
     if (apiMatch) {
       const id = decodeURIComponent(apiMatch[1]);
       const action = apiMatch[2];
@@ -344,7 +378,9 @@ const server = http.createServer(async (req, res) => {
                 ? () => suggestIdeas(id)
                 : action === 'expand'
                   ? () => expandIdea(id, body.index ?? 0)
-                  : () =>
+                  : action === 'avatars'
+                    ? () => generateProjectAvatars(id)
+                    : () =>
                       produceProject(id, {
                         animation: body.animation,
                         flowAudio: body.flowAudio,

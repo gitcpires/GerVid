@@ -528,39 +528,64 @@
       refIds.push(await subirImagem(ref.b64, ref.mime || 'image/jpeg', ref.name || 'referencia.jpg', proj));
     }
 
-    let modelo = 'GEM_PIX_2';
+    // Modelos de imagem em ordem de preferência. Se um bater na cota diária
+    // (PER_MODEL_DAILY_QUOTA) ou no filtro, tenta o próximo modelo Nano Banana.
+    const catalogModels = [];
     try {
-      modelo = chooseImageModel(await catalogoImagem(proj));
+      catalogModels.push(...((await catalogoImagem(proj)).models || []));
     } catch {}
-
-    const started = await gerarImagem({
-      prompt: String(payload.prompt),
-      refs: refIds,
-      aspectoRpc,
-      modelo,
-      proj
-    });
-
-    if (started.mediaId && started.url && exactMediaUrl(started.url, started.mediaId, 'image')) {
-      const file = await baixarMidiaBase64(started.url, started.mediaId, 'image');
-      return { ...file, mediaId: started.mediaId, modelo, projeto: proj };
+    const ordered = [];
+    const prefer = (key) => {
+      if (key && !ordered.includes(key)) ordered.push(key);
+    };
+    prefer(chooseImageModel({ models: catalogModels }));
+    prefer('GEM_PIX_2');
+    prefer('BELUGA');
+    prefer('HARBOR_SEAL');
+    for (const m of catalogModels) {
+      if (/nano banana/i.test(m.displayName || '') || /GEM_PIX|BELUGA|HARBOR/i.test(m.key)) prefer(m.key);
     }
+    if (!ordered.length) ordered.push('GEM_PIX_2');
 
-    const candidates = [...new Set([started.mediaId, ...(started.cands || [])].filter(validId))];
-    if (!candidates.length) throw new Error('O Flow gerou a imagem sem devolver um mediaId rastreável.');
-    const deadline = Date.now() + 4 * 60 * 1000;
-    while (Date.now() < deadline) {
-      const statuses = await statusImages(candidates, proj);
-      const failed = candidates.map((id) => statuses[id]).find((s) => s?.falhou);
-      if (failed) throw new Error(failed.erro || 'A geração da imagem falhou no Flow.');
-      const readyId = candidates.find((id) => statuses[id]?.pronto && exactMediaUrl(statuses[id].url, id, 'image'));
-      if (readyId) {
-        const file = await baixarMidiaBase64(statuses[readyId].url, readyId, 'image');
-        return { ...file, mediaId: readyId, modelo, projeto: proj };
+    let lastError = null;
+    for (const modelo of ordered) {
+      try {
+        const started = await gerarImagem({
+          prompt: String(payload.prompt),
+          refs: refIds,
+          aspectoRpc,
+          modelo,
+          proj
+        });
+
+        if (started.mediaId && started.url && exactMediaUrl(started.url, started.mediaId, 'image')) {
+          const file = await baixarMidiaBase64(started.url, started.mediaId, 'image');
+          return { ...file, mediaId: started.mediaId, modelo, projeto: proj };
+        }
+
+        const candidates = [...new Set([started.mediaId, ...(started.cands || [])].filter(validId))];
+        if (!candidates.length) throw new Error('O Flow gerou a imagem sem devolver um mediaId rastreável.');
+        const deadline = Date.now() + 4 * 60 * 1000;
+        while (Date.now() < deadline) {
+          const statuses = await statusImages(candidates, proj);
+          const failed = candidates.map((id) => statuses[id]).find((s) => s?.falhou);
+          if (failed) throw new Error(failed.erro || 'A geração da imagem falhou no Flow.');
+          const readyId = candidates.find((id) => statuses[id]?.pronto && exactMediaUrl(statuses[id].url, id, 'image'));
+          if (readyId) {
+            const file = await baixarMidiaBase64(statuses[readyId].url, readyId, 'image');
+            return { ...file, mediaId: readyId, modelo, projeto: proj };
+          }
+          await sleep(4000);
+        }
+        throw new Error('A imagem do Flow ainda está gerando; nenhum novo quadro foi enviado.');
+      } catch (e) {
+        lastError = e;
+        const retryable = /QUOTA|FILTER|PUBLIC_ERROR|429|401|403|404/i.test(String(e?.message || e));
+        if (!retryable || modelo === ordered[ordered.length - 1]) throw e;
+        // cota/filtro neste modelo: tenta o próximo modelo de imagem
       }
-      await sleep(4000);
     }
-    throw new Error('A imagem do Flow ainda está gerando; nenhum novo quadro foi enviado.');
+    throw lastError || new Error('Nenhum modelo de imagem do Flow disponível.');
   }
 
   async function getInfo(payload = {}) {
