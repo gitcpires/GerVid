@@ -10,6 +10,7 @@ import {
   getProject,
   listProjects,
   markProjectError,
+  saveProject,
   suggestIdeas
 } from '../director.js';
 import { geminiApiConfigured } from '../analyze.js';
@@ -33,12 +34,27 @@ let preferredAccount = null;
 let minCredits = 20;
 try {
   const raw = JSON.parse(fs.readFileSync(ACCOUNTS_PREF_FILE, 'utf8'));
-  if (raw && ('preferredAccount' in raw || 'minCredits' in raw)) {
+  if (raw && ('preferredAccount' in raw || 'minCredits' in raw || 'profiles' in raw)) {
     preferredAccount = raw.preferredAccount || null;
     const mc = Number(raw.minCredits);
     if (Number.isFinite(mc) && mc >= 0) minCredits = Math.floor(mc);
   } else {
     preferredAccount = raw || null;
+  }
+  if (Array.isArray(raw?.profiles)) {
+    for (const reg of raw.profiles) {
+      if (!reg?.profileId) continue;
+      profilesRegistry.set(`${reg.profileId}|${reg.accountPath || ''}`, {
+        profileId: reg.profileId,
+        accountPath: reg.accountPath || '',
+        version: reg.version || '',
+        account: reg.account || '',
+        credits: reg.credits ?? null,
+        projectId: reg.projectId || '',
+        modelo: reg.modelo || '',
+        updatedAt: reg.updatedAt || 0
+      });
+    }
   }
 } catch {
   preferredAccount = null;
@@ -46,7 +62,11 @@ try {
 }
 function saveAccountsState() {
   try {
-    fs.writeFileSync(ACCOUNTS_PREF_FILE, JSON.stringify({ preferredAccount, minCredits }, null, 2), 'utf8');
+    fs.writeFileSync(
+      ACCOUNTS_PREF_FILE,
+      JSON.stringify({ preferredAccount, minCredits, profiles: [...profilesRegistry.values()] }, null, 2),
+      'utf8'
+    );
   } catch {}
 }
 
@@ -300,6 +320,7 @@ const server = http.createServer(async (req, res) => {
           modelo: body.data.modelo?.key || '',
           updatedAt: Date.now()
         });
+        saveAccountsState();
       }
       return json(res, 200, { ok: true });
     }
@@ -367,8 +388,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (preferredAccount && preferredAccount.profileId === pid && (!ap || (preferredAccount.accountPath || '') === ap)) {
         preferredAccount = null;
-        saveAccountsState();
       }
+      saveAccountsState();
       return json(res, 200, { ok: true, profiles: listProfiles(), preferredAccount, minCredits });
     }
 
@@ -465,6 +486,21 @@ const server = http.createServer(async (req, res) => {
         const file = path.join(dir, `scene${String(n).padStart(2, '0')}.png`);
         if (!fs.existsSync(file)) return json(res, 404, { error: 'imagem da cena não encontrada' });
         return serveImageFile(res, file);
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
+
+    // Finaliza um projeto: sai das abas abertas no painel (o arquivo continua salvo).
+    const finishMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/finish$/);
+    if (finishMatch && req.method === 'POST') {
+      try {
+        const id = decodeURIComponent(finishMatch[1]);
+        const project = getProject(id);
+        project.status = 'finalizado';
+        project.error = null;
+        saveProject(project);
+        return json(res, 200, { project: getProject(id) });
       } catch (e) {
         return json(res, 400, { error: e.message });
       }

@@ -81,6 +81,9 @@
       <p id="tkStepHint" class="text-[11px] text-zinc-400 mt-1.5">Cole o link e/ou envie imagens de estilo para começar.</p>
     </div>
 
+    <!-- Abas de projetos abertos -->
+    <div id="tkProjectTabs" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
     <!-- Contas do Flow (pool para rodízio por créditos) -->
     <div class="bg-card border border-border rounded-2xl p-3 space-y-2">
       <div class="flex items-center justify-between gap-2">
@@ -204,6 +207,7 @@
             class="hidden w-full py-2.5 rounded-xl bg-zinc-800 border border-border text-center text-xs font-bold text-zinc-200">
             Baixar vídeo
           </a>
+          <button type="button" id="tkFinishBtn" onclick="tkDownloadAndFinish()" class="tk-pressable hidden w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition">Baixar e finalizar projeto</button>
           <div id="tkAvatarSaveBox" class="hidden pt-2">
             <p class="text-[11px] font-semibold text-zinc-300 mb-1">Salvar personagem para os próximos vídeos</p>
             <p class="text-[10px] text-zinc-500 mb-2">Escolha um quadro com o personagem/estilo que você quer reutilizar.</p>
@@ -1277,15 +1281,17 @@
           const credits = p.credits == null ? '?' : String(p.credits);
           const isPreferred = preferred && preferred.profileId === p.profileId && (preferred.accountPath || '') === (p.accountPath || '');
           const low = p.credits != null && p.credits <= 30;
-          const dot = logged ? 'bg-emerald-500' : online ? 'bg-amber-400' : 'bg-zinc-600';
-          const dotTitle = logged ? 'logado' : online ? 'online — aguardando login no Flow' : 'offline';
+          const insufficient = p.credits != null && p.credits < minCredits;
+          const dot = !online ? 'bg-zinc-600' : logged ? (insufficient ? 'bg-orange-500' : 'bg-emerald-500') : 'bg-amber-400';
+          const dotTitle = !online ? 'offline' : logged ? (insufficient ? 'logado — créditos abaixo do mínimo' : 'logado') : 'online — aguardando login no Flow';
+          const statusText = !online ? 'offline' : logged ? (insufficient ? 'logado · sem crédito suficiente' : 'logado') : 'online';
           return `
             <div class="flex items-center justify-between gap-2 bg-bg border ${isPreferred ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-border'} rounded-xl px-3 py-2">
               <div class="flex items-center gap-2 min-w-0">
                 <span class="w-2.5 h-2.5 rounded-full shrink-0 ${dot}" title="${dotTitle}"></span>
                 <div class="min-w-0">
                   <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}${p.accountPath ? ` <span class="text-zinc-500 font-normal">${tkEsc(p.accountPath)}</span>` : ''}</p>
-                  <p class="text-[10px] text-zinc-500 truncate">${logged ? 'logado' : online ? 'online' : 'offline'} · ${p.credits == null ? 'créditos ?' : `${p.credits} créditos`}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}${p.projectId ? ` · projeto ${tkEsc(String(p.projectId).slice(0, 8))}…` : ''}</p>
+                  <p class="text-[10px] text-zinc-500 truncate">${statusText} · ${p.credits == null ? 'créditos ?' : `${p.credits} créditos`}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}${p.projectId ? ` · projeto ${tkEsc(String(p.projectId).slice(0, 8))}…` : ''}</p>
                 </div>
               </div>
               <div class="flex items-center shrink-0 gap-1.5">
@@ -1501,6 +1507,7 @@
       document.getElementById('tkScriptBox')?.classList.add('hidden');
       document.getElementById('tkProduceBox')?.classList.add('hidden');
       document.getElementById('tkAvatarSaveBox')?.classList.add('hidden');
+      document.getElementById('tkFinishBtn')?.classList.add('hidden');
 
       const scriptEl = document.getElementById('tkScript');
       if (scriptEl) scriptEl.value = '';
@@ -1563,6 +1570,7 @@
         tkProject = await tkWaitFor(id, 'ideias');
 
         tkRenderIdeas();
+        tkRenderProjectTabs();
         tkSetStep(2, 'Escolha uma ideia para ver o roteiro completo.');
         tkSetStatus(`Análise pronta: ${tkProject.ideas.length} ideias geradas.`, 'ok');
       } catch (e) {
@@ -1757,6 +1765,7 @@
       video.classList.add('hidden');
       download.classList.add('hidden');
       document.getElementById('tkAvatarSaveBox')?.classList.add('hidden');
+      document.getElementById('tkFinishBtn')?.classList.add('hidden');
       bar.style.width = '0%';
       text.textContent = 'Iniciando...';
       btn.disabled = true;
@@ -1793,6 +1802,8 @@
             bar.style.width = '100%';
             text.textContent = 'Vídeo pronto!';
             tkSetStep(4, 'Vídeo pronto! É só assistir ou baixar.', true);
+            document.getElementById('tkFinishBtn')?.classList.remove('hidden');
+            tkRenderProjectTabs();
             tkRenderAvatarSave(p);
             tkSetStatus('Vídeo 9:16 produzido. 🎬', 'ok');
             break;
@@ -1807,12 +1818,147 @@
       }
     };
 
+    // Abas de projetos: cada vídeo em sua aba; +Novo projeto limpa a tela sem perder as anteriores.
+    function tkClosedProjects() {
+      try { return JSON.parse(localStorage.getItem('gvClosedProjects') || '[]'); } catch { return []; }
+    }
+    function tkMarkClosed(id) {
+      const a = tkClosedProjects();
+      if (!a.includes(id)) {
+        a.push(id);
+        localStorage.setItem('gvClosedProjects', JSON.stringify(a));
+      }
+    }
+
+    async function tkRenderProjectTabs() {
+      const box = document.getElementById('tkProjectTabs');
+      if (!box) return;
+      try {
+        const d = await tkApi('/api/projects');
+        const closed = new Set(tkClosedProjects());
+        const list = (d.projects || []).filter((p) => p.status !== 'finalizado' && !closed.has(p.id));
+        const labels = { novo: 'novo', analisado: 'análise ✓', ideias: 'ideias', expandido: 'roteiro', produzindo: 'produzindo…', pronto: 'pronto ✓', erro: 'erro' };
+        box.innerHTML = list.map((p) => {
+          const active = tkProject && tkProject.id === p.id;
+          const title = p.title || `Projeto ${String(p.id).slice(11, 19)}`;
+          return `<span class="inline-flex items-center shrink-0 rounded-lg border ${active ? 'bg-orange-600 border-orange-500 text-white' : 'bg-card border-border text-zinc-300'} overflow-hidden">
+            <button type="button" onclick="tkOpenProject('${tkEsc(p.id)}')" class="tk-pressable px-2.5 py-1.5 text-[11px] font-semibold">${tkEsc(title)} <span class="font-normal opacity-80">${labels[p.status] || p.status}</span></button>
+            <button type="button" title="Fechar aba (não apaga o projeto)" onclick="tkCloseProjectTab('${tkEsc(p.id)}', event)" class="tk-pressable px-1.5 py-1.5 text-[11px] opacity-80 hover:opacity-100">×</button>
+          </span>`;
+        }).join('') + `<button type="button" onclick="tkNewProjectTab()" class="tk-pressable shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-dashed border-zinc-600 text-zinc-300">＋ Novo projeto</button>`;
+      } catch {
+        box.innerHTML = '';
+      }
+    }
+
+    window.tkCloseProjectTab = function (id, ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      tkMarkClosed(id);
+      if (tkProject && tkProject.id === id) {
+        tkResetForNewProject();
+        tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
+      }
+      tkRenderProjectTabs();
+    };
+
+    window.tkNewProjectTab = function () {
+      tkResetForNewProject();
+      tkSetStep(1, 'Novo projeto: cole o link e/ou envie imagens de estilo.');
+      tkSetStatus('Nova aba de projeto aberta. As anteriores continuam na barra acima.', 'ok');
+      tkRenderProjectTabs();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    async function tkLoadProjectIntoPanel(p) {
+      if (!p) return;
+      tkImages.fill(null);
+      tkRenderSlots();
+      if (p.duration) { tkDuration = p.duration; tkRenderDurations(); }
+      if (p.animation) {
+        tkAnimation = p.animation;
+        const sel = document.getElementById('tkAnimation');
+        if (sel) sel.value = tkAnimation;
+        tkRenderAnimationMode();
+      }
+      const linkEl = document.getElementById('tkLink');
+      if (linkEl) linkEl.value = p.link || '';
+
+      if (Array.isArray(p.styleImages) && p.styleImages.length) {
+        for (let i = 0; i < Math.min(p.styleImages.length, TK_SLOTS); i++) {
+          try {
+            const res = await fetch(`${TK_API}/api/projects/${p.id}/style/${i + 1}`);
+            if (!res.ok) continue;
+            const blob = await res.blob();
+            const dataUrl = await tkBlobToDataUrl(blob);
+            tkImages[i] = await tkDownscaleImage(dataUrl, `estilo-${i + 1}.jpg`);
+          } catch {}
+        }
+        tkRenderSlots();
+      }
+
+      if (Array.isArray(p.ideas) && p.ideas.length) {
+        tkChosenIdea = typeof p.chosenIdea === 'number' ? p.chosenIdea : -1;
+        tkRenderIdeas();
+        tkSetStep(2, 'Projeto restaurado: escolha uma ideia.');
+      }
+      if (p.script?.cenas?.length) {
+        tkRenderScript();
+        if (p.status === 'pronto') {
+          tkSetStep(4, 'Vídeo pronto! É só assistir ou baixar.', true);
+          document.getElementById('tkFinishBtn')?.classList.remove('hidden');
+        } else if (p.status === 'produzindo') {
+          tkSetStep(4, 'Produção em andamento... aguarde terminar e recarregue se precisar.');
+        } else {
+          tkSetStep(3, 'Projeto restaurado: confira o roteiro.');
+        }
+      }
+    }
+
+    window.tkOpenProject = async function (id) {
+      try {
+        const d = await tkApi(`/api/projects/${id}`);
+        tkProject = d.project;
+        await tkLoadProjectIntoPanel(tkProject);
+        tkRenderProjectTabs();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
+    window.tkFinishProject = async function (skipConfirm = false) {
+      if (!tkProject) return;
+      if (!skipConfirm && !window.confirm('Finalizar este projeto? A aba fecha (o vídeo continua salvo no servidor).')) return;
+      const id = tkProject.id;
+      try {
+        await tkApi(`/api/projects/${id}/finish`, { method: 'POST' });
+        tkMarkClosed(id);
+        tkResetForNewProject();
+        tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
+        tkSetStatus('Projeto finalizado e aba fechada. Abra um novo projeto quando quiser.', 'ok');
+        tkRenderProjectTabs();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
+    window.tkDownloadAndFinish = async function () {
+      if (!tkProject) return;
+      const a = document.createElement('a');
+      a.href = `${TK_API}/api/projects/${tkProject.id}/video`;
+      a.download = tkProject.output?.file || 'video.mp4';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      await tkFinishProject(true);
+    };
+
     // Restaura o último projeto após F5 (ideias, roteiro, etapa e imagens de referência).
     async function tkRestoreLastProject() {
       try {
         const d = await tkApi('/api/projects');
+        const closed = new Set(tkClosedProjects());
         const cand = (d.projects || []).find((p) =>
-          ['analisado', 'ideias', 'expandido', 'produzindo', 'pronto'].includes(p.status));
+          !closed.has(p.id) && ['analisado', 'ideias', 'expandido', 'produzindo', 'pronto'].includes(p.status));
         if (!cand) return;
         const detail = await tkApi(`/api/projects/${cand.id}`);
         const p = detail.project;
@@ -1869,6 +2015,7 @@
     tkLoadAvatars();
     tkRefreshBalances();
     tkRestoreLastProject();
+    tkRenderProjectTabs();
   </script>
 </body>
 </html>
