@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROJECTS_DIR } from './config.js';
-import { askGemini, askGeminiWithImages } from './analyze.js';
+import { askGeminiBest } from './analyze.js';
 
 // Diretor: analisa a referência + imagens de estilo, propõe ideias e aprofunda o roteiro.
-// Tudo roda no Gemini da aba do Chrome (conta do usuário), sem custo de API.
+// Preferência: API gratuita do Gemini executada pelo worker local (chave só no .env).
+// Fallback: Gemini na aba do Chrome pela extensão.
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -273,20 +274,49 @@ export function loadStyleImages(project) {
   });
 }
 
-const ANALYSIS_SCHEMA = `{
-  "estiloVisual": "descrição detalhada do visual (textura, traço, realismo, câmera, luz)",
-  "paleta": ["cores principais"],
-  "iluminacao": "...",
-  "personagens": [
-    { "nome": "...", "aparencia": "...", "roupa": "...", "caracteristicasFixas": "o que NUNCA pode mudar entre cenas" }
-  ],
-  "cenario": "...",
-  "tom": "...",
-  "ritmo": "...",
-  "gancho": "como prender nos primeiros 2 segundos",
-  "regrasConsistencia": ["regras para manter o mesmo personagem/cenário em todos os cortes"],
-  "evitar": "o que não fazer para não copiar o vídeo original"
-}`;
+// A análise também usa texto rotulado: respostas JSON longas eram cortadas pelo Gemini.
+export function parseAnalysis(text) {
+  const clean = cleanText(text);
+  const f = parseFields(clean, [
+    'ESTILO',
+    'PALETA',
+    'ILUMINACAO',
+    'PERSONAGEM',
+    'CENARIO',
+    'TOM',
+    'RITMO',
+    'GANCHO',
+    'CONSISTENCIA',
+    'EVITAR'
+  ]);
+
+  const personagens = [];
+  for (const line of clean.split('\n')) {
+    const m = line.match(/^\s*PERSONAGEM\s*:\s*(.+)$/i);
+    if (!m) continue;
+    const parts = m[1].split('|').map((p) => p.trim());
+    personagens.push({
+      nome: parts[0] || '',
+      aparencia: parts[1] || parts[0] || '',
+      roupa: parts[2] || '',
+      caracteristicasFixas: parts.slice(3).join(' | ') || parts[1] || ''
+    });
+  }
+
+  if (!f.ESTILO && !f.CENARIO && !personagens.length) return null;
+  return {
+    estiloVisual: f.ESTILO || '',
+    paleta: (f.PALETA || '').split(/[,;]/).map((p) => p.trim()).filter(Boolean),
+    iluminacao: f.ILUMINACAO || '',
+    personagens,
+    cenario: f.CENARIO || '',
+    tom: f.TOM || '',
+    ritmo: f.RITMO || '',
+    gancho: f.GANCHO || '',
+    regrasConsistencia: (f.CONSISTENCIA || '').split(';').map((r) => r.trim()).filter(Boolean),
+    evitar: f.EVITAR || ''
+  };
+}
 
 // Resumo compacto da análise: evita prompts gigantes e respostas lentas.
 function analysisSummary(a) {
@@ -314,37 +344,63 @@ export async function analyzeProject(id) {
     throw new Error('Envie um link de referência e/ou imagens de estilo');
   }
 
-  const prompt = [
+  const basePrompt = [
     'Você é um diretor de vídeos virais para TikTok e YouTube.',
-    project.link ? `Analise este vídeo de referência (assista ao conteúdo): ${project.link}` : '',
+    project.link ? 'Analise o vídeo público de referência anexado nesta mensagem.' : '',
     project.styleImages.length
       ? 'As imagens anexadas definem o ESTILO VISUAL que o vídeo deve ter: personagens, cenário, paleta, textura e iluminação. Descreva-as com precisão para que o estilo possa ser reproduzido em novas cenas.'
       : 'Não há imagens de estilo; deduza o visual a partir da referência.',
     `O vídeo final terá ${project.duration} segundos, formato vertical 9:16, narração em português do Brasil.`,
     'Extraia o que for necessário para reproduzir o estilo SEM copiar a história original.',
-    'Responda SOMENTE com JSON válido (sem markdown), neste formato:',
-    ANALYSIS_SCHEMA
+    'Seja preciso e conciso. A resposta completa deve ter no máximo 1800 caracteres.',
+    'NÃO use JSON e NÃO use markdown. Responda APENAS neste formato:',
+    'ESTILO: textura, traço, realismo e câmera em até 3 frases',
+    'PALETA: cor 1, cor 2, cor 3, cor 4',
+    'ILUMINACAO: até 2 frases',
+    'PERSONAGEM: Nome | aparência | roupa | características que nunca mudam',
+    'CENARIO: até 2 frases',
+    'TOM: uma frase',
+    'RITMO: uma frase',
+    'GANCHO: como prender nos primeiros 2 segundos',
+    'CONSISTENCIA: regra 1; regra 2; regra 3',
+    'EVITAR: o que não copiar do vídeo original',
+    'Se houver mais de um personagem, repita a linha PERSONAGEM. Não escreva nada antes de ESTILO nem depois de EVITAR.'
   ]
     .filter(Boolean)
     .join('\n');
-  let answer;
-  if (project.styleImages.length) {
-    answer = await askGeminiWithImages(prompt, loadStyleImages(project), { timeoutSec: 600 });
-  } else {
-    answer = await askGemini(prompt, { timeoutSec: 600 });
+
+  const images = project.styleImages.length ? loadStyleImages(project) : [];
+  let answer = '';
+  let parsed = null;
+  for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+    const prompt =
+      attempt === 0
+        ? basePrompt
+        : `${basePrompt}\n\nIMPORTANTE: a resposta anterior veio incompleta. Repita somente o formato acima, ainda mais curto.`;
+    answer = await askGeminiBest(prompt, {
+      link: project.link,
+      images,
+      timeoutSec: 600,
+      maxOutputTokens: 4096
+    });
+    parsed = parseAnalysis(answer) || extractJson(answer);
+    const usable =
+      parsed &&
+      (parsed.estiloVisual || parsed.cenario) &&
+      (parsed.cenario || parsed.personagens?.length);
+    if (!usable) parsed = null;
   }
 
-  const parsed = extractJson(answer);
   if (!parsed) {
     project.status = 'erro';
-    project.error = 'O Gemini não devolveu JSON válido na análise';
-    project.analysisRaw = String(answer || '').slice(0, 4000);
+    project.error = 'O Gemini não devolveu uma análise legível. Tente novamente.';
+    project.analysisRaw = String(answer || '').slice(0, 8000);
     writeProject(project);
     throw new Error(project.error);
   }
 
   project.analysis = parsed;
-  project.analysisRaw = String(answer || '').slice(0, 4000);
+  project.analysisRaw = String(answer || '').slice(0, 8000);
   project.status = 'analisado';
   project.error = null;
   writeProject(project);
@@ -385,7 +441,7 @@ export async function suggestIdeas(id) {
     'Não escreva nada antes de "IDEIA 1" nem depois da última VIRADA.'
   ].join('\n');
 
-  const answer = await askGemini(prompt, { timeoutSec: 600 });
+  const answer = await askGeminiBest(prompt, { timeoutSec: 600, maxOutputTokens: 8192 });
   project.ideasRaw = String(answer || '').slice(0, 6000);
 
   let ideas = parseIdeas(answer);
@@ -458,7 +514,7 @@ export async function expandIdea(id, index) {
     'Não escreva nada fora desse formato.'
   ].join('\n');
 
-  const answer = await askGemini(prompt, { timeoutSec: 600 });
+  const answer = await askGeminiBest(prompt, { timeoutSec: 600, maxOutputTokens: 8192 });
   project.scriptRaw = String(answer || '').slice(0, 12000);
 
   let script = parseScript(answer, idea.titulo);

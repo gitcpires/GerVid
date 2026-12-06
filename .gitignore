@@ -1,5 +1,7 @@
 node_modules/
 worker/output/
 worker/projects/
+worker/.env
+.env
 *.log
 .DS_Store

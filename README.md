@@ -1,6 +1,8 @@
 # GerVid — Diretor de Vídeo IA
 
-Cria vídeos verticais a partir de uma referência do YouTube e de imagens de estilo, usando o **Chrome já logado do usuário**. O Gemini roda pela extensão local; narração, legendas, trilha e montagem rodam no PC. Nenhuma chave de API paga é necessária para esse fluxo.
+Cria vídeos verticais a partir de uma referência do YouTube e de imagens de estilo. A análise, as ideias e o roteiro podem usar a **API gratuita do Gemini pelo worker local**; sem chave configurada, o worker usa o **Chrome já logado do usuário** pela extensão. Narração, legendas, trilha e montagem rodam no PC.
+
+> A chave da API nunca deve ficar no `index.html` nem no GitHub. Ela fica somente em `worker/.env`, arquivo ignorado pelo Git.
 
 ## Fluxo do Diretor
 
@@ -33,20 +35,36 @@ worker/extension
 
 Depois de atualizar os arquivos da extensão, clique em **Recarregar** em `chrome://extensions` e recarregue também a aba do Gemini.
 
-### 2. Inicie a ponte local
+### 2. Configure a chave gratuita (opcional, mas recomendado)
+
+Crie uma chave em [Google AI Studio](https://aistudio.google.com/apikey), copie `worker/.env.example` para `worker/.env` e preencha somente no seu computador:
+
+```text
+GEMINI_API_KEY=sua-chave-local
+```
+
+Não publique esse arquivo e não cole a chave no navegador. Com a chave presente, o **worker** chama a API do Gemini para analisar o link/imagens, gerar ideias e criar o roteiro. Sem chave, essas etapas continuam funcionando pela extensão no Chrome.
+
+### 3. Inicie a ponte local
 
 ```bash
 cd worker
 npm run bridge
 ```
 
-A ponte fica em `http://127.0.0.1:8765`. Deixe esse processo aberto e mantenha uma aba do Gemini aberta e logada.
+A ponte fica em `http://127.0.0.1:8765`. Deixe esse processo aberto. Se não usar a chave da API, mantenha também uma aba do Gemini aberta e logada para o fallback pela extensão.
 
-### 3. Abra o painel
+### 4. Abra o painel
 
-Abra `index.html` no Chrome. A ponte é consultada diretamente pelo painel; o Firestore continua sendo usado pelo histórico/avatars da interface anterior.
+Com a ponte em execução, abra:
 
-### 4. Produza
+```text
+http://127.0.0.1:8765/
+```
+
+O painel chama somente o worker local; nenhuma chave de API é enviada ao navegador. O Firestore continua sendo usado pelo histórico/avatars da interface anterior.
+
+### 5. Produza
 
 Clique em **Analisar referência**, escolha uma das ideias e depois em **Produzir vídeo 9:16**. O painel mostra o progresso e disponibiliza o player e o download quando o vídeo termina.
 

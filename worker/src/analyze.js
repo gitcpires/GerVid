@@ -1,6 +1,148 @@
 import { retry } from './util.js';
+import { TEXT } from './config.js';
 
 const BRIDGE = `http://127.0.0.1:${process.env.GERVID_BRIDGE_PORT || 8765}`;
+const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
+let cachedGeminiModel = null;
+let geminiModelPromise = null;
+
+// A chave fica somente no processo local do worker (.env); nunca é enviada ao navegador.
+export function geminiApiConfigured() {
+  return Boolean(String(TEXT.geminiKey || '').trim());
+}
+
+function geminiApiError(status, data) {
+  const detail = data?.error?.message || `HTTP ${status}`;
+  if (status === 429) {
+    return new Error(`A cota gratuita da API do Gemini foi atingida. Aguarde e tente de novo. Detalhe: ${detail}`);
+  }
+  if (status === 401 || status === 403) {
+    return new Error(`A chave local da API do Gemini foi recusada. Confira GEMINI_API_KEY no worker/.env. Detalhe: ${detail}`);
+  }
+  if (status === 400 && /api key|key invalid|api_key/i.test(detail)) {
+    return new Error(`A chave local da API do Gemini parece inválida. Gere uma nova no AI Studio e atualize worker/.env. Detalhe: ${detail}`);
+  }
+  return new Error(detail);
+}
+
+async function geminiApiJson(pathname, options = {}) {
+  const res = await fetch(`${GEMINI_API}${pathname}`, {
+    ...options,
+    headers: {
+      'x-goog-api-key': String(TEXT.geminiKey || '').trim(),
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw geminiApiError(res.status, data);
+  return data;
+}
+
+async function resolveGeminiModel(force = false) {
+  if (!geminiApiConfigured()) throw new Error('GEMINI_API_KEY não configurada no worker/.env');
+  if (!force && cachedGeminiModel) return cachedGeminiModel;
+  if (!force && geminiModelPromise) return geminiModelPromise;
+
+  geminiModelPromise = (async () => {
+    const data = await geminiApiJson('/models?pageSize=100', {
+      signal: AbortSignal.timeout(30000)
+    });
+    const names = (data.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((n) => n && !/embedding|aqa|tts|image|imagen|veo|robot|ocr/i.test(n));
+
+    const configured = String(TEXT.geminiModel || '').trim().replace(/^models\//, '');
+    const preferred = [
+      configured,
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash'
+    ].filter(Boolean);
+    const model =
+      preferred.find((n) => names.includes(n)) ||
+      names.find((n) => /flash/i.test(n) && !/lite/i.test(n)) ||
+      names.find((n) => /flash/i.test(n)) ||
+      names[0];
+
+    if (!model) throw new Error('Nenhum modelo de texto do Gemini está disponível para esta chave.');
+    cachedGeminiModel = model;
+    return model;
+  })();
+
+  try {
+    return await geminiModelPromise;
+  } catch (e) {
+    geminiModelPromise = null;
+    cachedGeminiModel = null;
+    throw e;
+  }
+}
+
+function normalizeYouTubeForApi(link) {
+  const value = String(link || '').trim();
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    let id = url.searchParams.get('v') || '';
+    if (!id && url.hostname.includes('youtu.be')) id = url.pathname.split('/').filter(Boolean)[0] || '';
+    if (!id) {
+      const match = url.pathname.match(/\/(?:shorts|embed|live)\/([\w-]+)/);
+      id = match ? match[1] : '';
+    }
+    return id ? `youtube.com/watch?v=${id}` : '';
+  } catch {
+    return '';
+  }
+}
+
+// Pergunta ao Gemini pela API oficial. A chave é usada somente pelo worker local.
+export async function askGeminiApi(prompt, { link = '', images = [], maxOutputTokens = 8192, timeoutMs = 300000 } = {}) {
+  if (!geminiApiConfigured()) throw new Error('GEMINI_API_KEY não configurada no worker/.env');
+
+  const parts = [{ text: String(prompt || '') }];
+  const video = normalizeYouTubeForApi(link);
+  if (video) parts.push({ file_data: { file_uri: video } });
+  for (const img of (images || []).slice(0, 6)) {
+    if (!img?.b64) continue;
+    parts.push({ inline_data: { mime_type: img.mime || 'image/jpeg', data: img.b64 } });
+  }
+
+  let model = await resolveGeminiModel();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const data = await geminiApiJson(`/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0.7, maxOutputTokens }
+        }),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      const text = (data.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || '')
+        .join('\n')
+        .trim();
+      if (!text) {
+        const reason = data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || 'resposta vazia';
+        throw new Error(`A API do Gemini não devolveu texto (${reason}).`);
+      }
+      return text;
+    } catch (e) {
+      // Se o modelo em cache saiu do ar, descobre outro uma única vez.
+      if (attempt === 0 && /404|not found|not supported/i.test(e.message)) {
+        cachedGeminiModel = null;
+        geminiModelPromise = null;
+        model = await resolveGeminiModel(true);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error('Não foi possível concluir a chamada à API do Gemini.');
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function bridgeHealth() {
@@ -30,6 +172,40 @@ export async function askGeminiWithImages(prompt, images, { timeoutSec = 420 } =
   };
   const result = await enqueueAndWait('gemini_ask_images', payload, timeoutSec);
   return result?.data?.answer || result?.answer || '';
+}
+
+// Caminho preferencial do Diretor: API gratuita no worker; fallback para a extensão.
+export async function askGeminiBest(prompt, { link = '', images = [], timeoutSec = 600, maxOutputTokens = 8192 } = {}) {
+  let apiError = null;
+
+  if (geminiApiConfigured()) {
+    try {
+      return await askGeminiApi(prompt, {
+        link,
+        images,
+        maxOutputTokens,
+        timeoutMs: Math.max(60000, timeoutSec * 1000)
+      });
+    } catch (e) {
+      apiError = e;
+      console.warn(`[gemini-api] falhou (${e.message}); tentando a extensão do Chrome...`);
+    }
+  }
+
+  try {
+    const extensionPrompt = link && !String(prompt).includes(link)
+      ? `${prompt}\nReferência do YouTube: ${link}`
+      : prompt;
+    if ((images || []).length) {
+      return await askGeminiWithImages(extensionPrompt, images, { timeoutSec });
+    }
+    return await askGemini(extensionPrompt, { timeoutSec });
+  } catch (e) {
+    if (apiError) {
+      throw new Error(`${apiError.message} A alternativa pela extensão também falhou: ${e.message}`);
+    }
+    throw e;
+  }
 }
 
 function extractJson(text) {

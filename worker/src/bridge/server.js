@@ -11,6 +11,7 @@ import {
   markProjectError,
   suggestIdeas
 } from '../director.js';
+import { geminiApiConfigured } from '../analyze.js';
 import { produceProject } from '../produce.js';
 
 const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
@@ -101,7 +102,9 @@ const server = http.createServer(async (req, res) => {
         running,
         extensionConnected,
         activeVersions,
-        lastPollAt
+        lastPollAt,
+        geminiApiConfigured: geminiApiConfigured(),
+        textProvider: geminiApiConfigured() ? 'api-local' : 'extensao'
       });
     }
 
