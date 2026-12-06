@@ -424,10 +424,11 @@ export async function suggestIdeas(id) {
   if (!project.analysis) throw new Error('Analise a referência antes de pedir ideias');
 
   const prompt = [
-    'Você é um roteirista de canais dark virais.',
+    'Você é um roteirista de vídeos virais para TikTok.',
     `Com base nesta análise de estilo e referência, proponha EXATAMENTE 3 ideias ORIGINAIS de vídeo de ${project.duration} segundos para TikTok (9:16, narração em português do Brasil).`,
-    'As histórias devem ser novas (não copie a do vídeo de referência), mas usar o mesmo tipo de gancho, tom e universo visual.',
-    'Cada ideia precisa de um gancho forte para os primeiros 2 segundos.',
+    'As histórias devem ser novas (não copie a do vídeo de referência), mas seguir FIELMENTE o gênero, o tom, o ritmo e o universo visual da análise (humor, musical, infantil, suspense, terror, romance, educativo etc. — o que a referência for).',
+    'NÃO force mistério/terror se a referência não for desse estilo; os títulos também devem combinar com o tom da referência.',
+    'Cada ideia precisa de um gancho forte para os primeiros 2 segundos, no estilo do gancho da referência.',
     'Análise:',
     analysisSummary(project.analysis),
     'NÃO use JSON e NÃO use markdown. Responda APENAS no formato abaixo, com os 3 blocos (IDEIA 1, IDEIA 2, IDEIA 3):',
@@ -498,7 +499,7 @@ export async function expandIdea(id, index) {
   const sceneSeconds = useFlow ? '8 segundos' : '4 a 6 segundos';
   const videoSeconds = useFlow ? '8 segundos' : '5 segundos';
 
-  const prompt = [
+  const basePrompt = [
     'Você é um diretor de vídeos virais para TikTok.',
     `Aprofunde esta ideia em um roteiro completo de ${project.duration} segundos (${sceneCount} cenas de ${sceneSeconds}).`,
     `Ideia escolhida: ${JSON.stringify(idea)}`,
@@ -506,7 +507,7 @@ export async function expandIdea(id, index) {
     analysisSummary(project.analysis),
     'Regras:',
     `- Exatamente ${sceneCount} cenas.`,
-    `- Narração total de aproximadamente ${words} palavras (${wordsPerScene} por cena), em português do Brasil, tom de mistério/suspense.`,
+    `- Narração total de aproximadamente ${words} palavras (${wordsPerScene} por cena), em português do Brasil, no MESMO tom e gênero da análise (nunca force mistério/terror se a referência for humor, musical, infantil etc.).`,
     '- Mantenha EXATAMENTE o mesmo personagem (aparência, roupa, idade) e o mesmo cenário em todas as cenas.',
     '- Repita EXATAMENTE a mesma descrição física completa do personagem em TODOS os prompts IMAGEM e VIDEO (mesmo rosto, cabelo, roupa e idade, palavra por palavra) para o personagem NÃO mudar entre cenas.',
     '- Repita os mesmos descritores de estilo visual (traço, paleta e iluminação da análise) em todos os prompts IMAGEM.',
@@ -534,28 +535,36 @@ export async function expandIdea(id, index) {
     'Não escreva nada fora desse formato.'
   ].join('\n');
 
-  const answer = await askGeminiBest(prompt, { timeoutSec: 600, maxOutputTokens: 8192 });
-  project.scriptRaw = String(answer || '').slice(0, 12000);
+  // Se a resposta vier cortada (ex.: só "TITULO:"), tenta de novo uma vez.
+  let answer = '';
+  let script = null;
+  for (let attempt = 0; attempt < 2 && !script?.cenas?.length; attempt++) {
+    const promptNow = attempt === 0
+      ? basePrompt
+      : `${basePrompt}\n\nIMPORTANTE: a resposta anterior veio cortada/incompleta. Responda SOMENTE no formato acima, completo até a última cena.`;
+    answer = await askGeminiBest(promptNow, { timeoutSec: 600, maxOutputTokens: 8192 });
+    project.scriptRaw = String(answer || '').slice(0, 12000);
 
-  let script = parseScript(answer, idea.titulo);
-  if (!script.cenas.length) {
-    const parsed = extractJson(answer);
-    if (Array.isArray(parsed?.cenas) && parsed.cenas.length) {
-      script = {
-        titulo: String(parsed.titulo || idea.titulo || '').trim(),
-        descricao: String(parsed.descricao || '').trim(),
-        tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
-        personagens: Array.isArray(parsed.personagens) ? parsed.personagens : [],
-        cenas: parsed.cenas.map((c) => ({
-          narracao: String(c.narracao || '').trim(),
-          imagemPrompt: String(c.imagemPrompt || '').trim(),
-          videoPrompt: String(c.videoPrompt || '').trim()
-        }))
-      };
+    script = parseScript(answer, idea.titulo);
+    if (!script?.cenas?.length) {
+      const parsed = extractJson(answer);
+      if (Array.isArray(parsed?.cenas) && parsed.cenas.length) {
+        script = {
+          titulo: String(parsed.titulo || idea.titulo || '').trim(),
+          descricao: String(parsed.descricao || '').trim(),
+          tags: Array.isArray(parsed.tags) ? parsed.tags.map(String) : [],
+          personagens: Array.isArray(parsed.personagens) ? parsed.personagens : [],
+          cenas: parsed.cenas.map((c) => ({
+            narracao: String(c.narracao || '').trim(),
+            imagemPrompt: String(c.imagemPrompt || '').trim(),
+            videoPrompt: String(c.videoPrompt || '').trim()
+          }))
+        };
+      }
     }
   }
 
-  if (!script.cenas.length) {
+  if (!script?.cenas?.length) {
     project.status = 'erro';
     project.error = 'O Gemini não devolveu um roteiro válido';
     writeProject(project);
