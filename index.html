@@ -86,14 +86,21 @@
       <div class="flex items-center justify-between gap-2">
         <p class="text-[11px] font-semibold text-zinc-200">Contas do Flow</p>
         <div class="flex gap-1.5">
-          <button type="button" onclick="tkLoadAccounts()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">Atualizar</button>
+          <button type="button" onclick="tkRefreshBalances()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">Atualizar saldos</button>
           <button type="button" onclick="tkAddAccount('')" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">＋ Adicionar conta Google</button>
         </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+        <button type="button" id="tkAuthBtn" onclick="tkAuthToggle()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border font-semibold text-zinc-200">Entrar com Google</button>
+        <span id="tkAuthEmail" class="truncate"></span>
+        <label class="ml-auto flex items-center gap-1.5">Crédito mínimo (automático):
+          <input id="tkMinCredits" type="number" min="0" step="5" value="20" onchange="tkSaveMinCredits()" class="w-16 bg-bg border border-border rounded-lg px-2 py-1 text-[11px] text-zinc-100" />
+        </label>
       </div>
       <div id="tkAccountsList" class="space-y-1.5">
         <p class="text-[11px] text-zinc-500">Carregando contas…</p>
       </div>
-      <p class="text-[10px] text-zinc-500">Cada conta logada (neste perfil ou em outro perfil do Chrome com a extensão) entra na pool: o sistema gera na conta com créditos e troca sozinho se uma acabar.</p>
+      <p class="text-[10px] text-zinc-500">Senhas nunca são salvas aqui: o login é feito na tela do Google/Firebase. Os e-mails aparecem mascarados; salve um nome para cada perfil. Clique numa conta para usá-la, ou deixe no Automático.</p>
     </div>
 
     <section id="panelTikTok" class="space-y-4">
@@ -471,8 +478,11 @@
   <script type="module">
     import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
     import {
-      getFirestore, collection, addDoc, updateDoc, doc, onSnapshot, query, orderBy, serverTimestamp
+      getFirestore, collection, addDoc, updateDoc, doc, getDoc, setDoc, onSnapshot, query, orderBy, serverTimestamp
     } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+    import {
+      getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
+    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
     const firebaseConfig = {
       apiKey: "AIzaSyBNSXPGa1OECh7IB_poD-KyFxx9CIYHJl4",
@@ -577,6 +587,59 @@
     if (firebaseConfig.projectId) {
       const app = initializeApp(firebaseConfig);
       db = getFirestore(app);
+
+      // Login do usuário do sistema (e-mail/Google via Firebase). Senhas nunca
+      // passam pelo painel nem são salvas aqui; preferências de conta sincronizam
+      // no Firestore (users/{uid}/settings/accounts) quando logado.
+      const auth = getAuth(app);
+      window.__tkAuthToggle = async () => {
+        const label = document.getElementById('tkAuthEmail');
+        try {
+          if (auth.currentUser) await signOut(auth);
+          else await signInWithPopup(auth, new GoogleAuthProvider());
+        } catch (e) {
+          if (label) label.textContent = 'Login não concluído: ' + (e?.code || e?.message || e);
+        }
+      };
+      window.__tkSaveSettings = async () => {
+        const user = auth.currentUser;
+        if (!user || !db) return;
+        try {
+          const acc = await (await fetch('http://127.0.0.1:8765/api/accounts')).json().catch(() => null);
+          await setDoc(doc(db, 'users', user.uid, 'settings', 'accounts'), {
+            preferredAccount: acc?.preferredAccount || null,
+            minCredits: acc?.minCredits ?? 20,
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+        } catch {}
+      };
+      onAuthStateChanged(auth, async (user) => {
+        const btn = document.getElementById('tkAuthBtn');
+        const label = document.getElementById('tkAuthEmail');
+        if (btn) btn.textContent = user ? 'Sair' : 'Entrar com Google';
+        if (label) label.textContent = user ? (user.email || 'logado') : '';
+        if (user && db) {
+          try {
+            const snap = await getDoc(doc(db, 'users', user.uid, 'settings', 'accounts'));
+            if (snap.exists()) {
+              const s = snap.data();
+              await fetch('http://127.0.0.1:8765/api/accounts/prefer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(s.preferredAccount || { profileId: '' })
+              }).catch(() => {});
+              if (s.minCredits != null) {
+                await fetch('http://127.0.0.1:8765/api/accounts/min-credits', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ minCredits: s.minCredits })
+                }).catch(() => {});
+              }
+              if (window.tkLoadAccounts) window.tkLoadAccounts();
+            }
+          } catch {}
+        }
+      });
       document.getElementById('dbText').textContent = 'Firebase Online';
       document.getElementById('dbDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
 
@@ -1129,6 +1192,50 @@
     };
 
     // Contas/perfis conectados à ponte (pool de rodízio por créditos)
+    function tkMaskEmail(email) {
+      const [user, domain] = String(email || '').split('@');
+      if (!domain) return String(email || '');
+      return `${(user || '').slice(0, 1)}***@${domain}`;
+    }
+
+    function tkGetAliases() {
+      try {
+        return JSON.parse(localStorage.getItem('gvProfileAliases') || '{}');
+      } catch {
+        return {};
+      }
+    }
+
+    window.tkRenameProfile = function (key) {
+      const aliases = tkGetAliases();
+      const name = window.prompt('Nome deste perfil/conta (fica só neste navegador):', aliases[key] || '');
+      if (name === null) return;
+      aliases[key] = name.trim();
+      localStorage.setItem('gvProfileAliases', JSON.stringify(aliases));
+      tkLoadAccounts();
+    };
+
+    window.tkAuthToggle = async function () {
+      if (window.__tkAuthToggle) await window.__tkAuthToggle();
+      else tkSetStatus('Login do Firebase indisponível agora. O painel continua funcionando localmente.', 'erro');
+    };
+
+    window.tkSaveMinCredits = async function () {
+      const el = document.getElementById('tkMinCredits');
+      const value = Math.max(0, Math.floor(Number(el?.value) || 0));
+      try {
+        await tkApi('/api/accounts/min-credits', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ minCredits: value })
+        });
+        tkSetStatus(`Crédito mínimo do modo automático: ${value}.`, 'ok');
+        if (window.__tkSaveSettings) window.__tkSaveSettings();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
     async function tkLoadAccounts() {
       const box = document.getElementById('tkAccountsList');
       if (!box) return;
@@ -1136,32 +1243,60 @@
         const d = await tkApi('/api/accounts');
         const profiles = d.profiles || [];
         const preferred = d.preferredAccount || null;
+        const minCredits = d.minCredits ?? 20;
+        const minInput = document.getElementById('tkMinCredits');
+        if (minInput && document.activeElement !== minInput) minInput.value = String(minCredits);
+
+        const aliases = tkGetAliases();
+        const now = Date.now();
+        const anyOnline = profiles.some((p) => p.lastSeenAt && now - p.lastSeenAt < 15000);
+        const autoRow = `
+          <div class="flex items-center justify-between gap-2 bg-bg border ${!preferred ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-border'} rounded-xl px-3 py-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0 ${anyOnline ? 'bg-emerald-500' : 'bg-zinc-600'}"></span>
+              <div class="min-w-0">
+                <p class="text-[11px] font-semibold text-zinc-200 truncate">Automático</p>
+                <p class="text-[10px] text-zinc-500">maior crédito (mínimo ${minCredits})</p>
+              </div>
+            </div>
+            ${!preferred
+              ? '<span class="shrink-0 px-2 py-1 rounded-lg bg-emerald-600 text-[10px] font-semibold text-white">Em uso ✓</span>'
+              : '<button type="button" onclick="tkUseAutoAccount()" class="tk-pressable shrink-0 px-2 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[10px] font-semibold text-white">Usar automático</button>'}
+          </div>`;
+
         if (!profiles.length) {
-          box.innerHTML = '<p class="text-[11px] text-zinc-500">Nenhum perfil com a extensão online. Abra o Chrome com o GerVid Bridge e uma aba do Flow.</p>';
+          box.innerHTML = autoRow + '<p class="text-[11px] text-zinc-500">Nenhum perfil com a extensão online. Abra o Chrome com o GerVid Bridge e uma aba do Flow.</p>';
           return;
         }
-        const now = Date.now();
-        const modeLine = preferred
-          ? `<p class="text-[10px] text-zinc-400">Manual: usando a conta marcada. <button type="button" onclick="tkUseAutoAccount()" class="tk-pressable text-orange-400 font-semibold underline">Voltar ao automático (maior crédito)</button></p>`
-          : '<p class="text-[10px] text-zinc-400">Automático: o sistema usa primeiro a conta com mais créditos.</p>';
-        box.innerHTML = modeLine + profiles.map((p) => {
+
+        box.innerHTML = autoRow + profiles.map((p) => {
           const online = p.lastSeenAt && now - p.lastSeenAt < 15000;
-          const label = p.account || `Perfil ${String(p.profileId).slice(0, 8)}…`;
-          const credits = p.credits == null ? 'créditos ?' : `${p.credits} créditos`;
+          const logged = Boolean(online && p.account);
+          const key = `${p.profileId}|${p.accountPath || ''}`;
+          const label = aliases[key] || (p.account ? tkMaskEmail(p.account) : `Perfil ${String(p.profileId).slice(0, 8)}…`);
+          const credits = p.credits == null ? '?' : String(p.credits);
           const isPreferred = preferred && preferred.profileId === p.profileId && (preferred.accountPath || '') === (p.accountPath || '');
           const low = p.credits != null && p.credits <= 30;
+          const dot = logged ? 'bg-emerald-500' : online ? 'bg-amber-400' : 'bg-zinc-600';
+          const dotTitle = logged ? 'logado' : online ? 'online — aguardando login no Flow' : 'offline';
           return `
             <div class="flex items-center justify-between gap-2 bg-bg border ${isPreferred ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-border'} rounded-xl px-3 py-2">
-              <div class="min-w-0">
-                <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}${p.accountPath ? ` <span class="text-zinc-500 font-normal">${tkEsc(p.accountPath)}</span>` : ''}</p>
-                <p class="text-[10px] ${online ? 'text-emerald-400' : 'text-zinc-500'}">${online ? 'online' : 'offline'} · <span class="${low ? 'text-amber-400 font-semibold' : ''}">${credits}</span>${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}</p>
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0 ${dot}" title="${dotTitle}"></span>
+                <div class="min-w-0">
+                  <p class="text-[11px] font-semibold text-zinc-200 truncate">${tkEsc(label)}${p.accountPath ? ` <span class="text-zinc-500 font-normal">${tkEsc(p.accountPath)}</span>` : ''}</p>
+                  <p class="text-[10px] text-zinc-500 truncate">${logged ? 'logado' : online ? 'online' : 'offline'}${p.modelo ? ` · ${tkEsc(p.modelo)}` : ''}</p>
+                </div>
               </div>
-              <div class="flex shrink-0 gap-1.5">
+              <div class="flex items-center shrink-0 gap-1.5">
+                <span class="px-2 py-1 rounded-lg text-[11px] font-bold ${low ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}" title="créditos restantes">${credits}<span class="text-[9px] font-normal opacity-80"> cr</span></span>
                 <button type="button" ${isPreferred ? 'disabled' : `onclick="tkPreferAccount('${tkEsc(p.profileId)}', '${tkEsc(p.accountPath || '')}')"`}
                   class="tk-pressable px-2 py-1 rounded-lg text-[10px] font-semibold border ${isPreferred ? 'bg-emerald-600 border-emerald-500 text-white' : 'bg-orange-600 hover:bg-orange-500 border-orange-500 text-white'}">
                   ${isPreferred ? 'Em uso ✓' : 'Usar esta'}
                 </button>
-                <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')"
+                <button type="button" onclick="tkRenameProfile('${tkEsc(key)}')" title="Renomear perfil"
+                  class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">✎</button>
+                <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')" title="Adicionar outra conta Google neste perfil"
                   class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
                   ＋ conta
                 </button>
@@ -1181,6 +1316,7 @@
           body: JSON.stringify({ profileId, accountPath: accountPath || '' })
         });
         tkSetStatus('Conta preferencial definida. As próximas gerações a usarão primeiro (se tiver créditos).', 'ok');
+        if (window.__tkSaveSettings) window.__tkSaveSettings();
         tkLoadAccounts();
       } catch (e) {
         tkSetStatus(e.message, 'erro');
@@ -1195,7 +1331,31 @@
           body: JSON.stringify({ profileId: '' })
         });
         tkSetStatus('Modo automático: o sistema usa a conta com mais créditos.', 'ok');
+        if (window.__tkSaveSettings) window.__tkSaveSettings();
         tkLoadAccounts();
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      }
+    };
+
+    window.tkRefreshBalances = async function () {
+      try {
+        const d = await tkApi('/api/accounts');
+        const ids = [...new Set((d.profiles || []).map((p) => p.profileId).filter(Boolean))];
+        for (const pid of ids) {
+          await tkApi('/api/accounts/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profileId: pid })
+          }).catch(() => {});
+        }
+        tkSetStatus('Consultando saldos das contas no Flow...');
+        let tries = 0;
+        const iv = setInterval(async () => {
+          tries++;
+          await tkLoadAccounts();
+          if (tries >= 6) clearInterval(iv);
+        }, 5000);
       } catch (e) {
         tkSetStatus(e.message, 'erro');
       }

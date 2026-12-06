@@ -25,17 +25,26 @@ let lastPollAt = 0;
 const pollers = new Map(); // chave perfil|versão -> {version, profileId, at}
 const profilesRegistry = new Map(); // perfil|sessão -> {profileId, accountPath, account, credits, projectId, modelo, updatedAt}
 
-// Conta preferencial escolhida manualmente no painel (null = automático: maior crédito).
+// Conta preferencial (null = automático) + crédito mínimo do automático (padrão 20).
 const ACCOUNTS_PREF_FILE = path.join(WORKER_ROOT, 'accounts.json');
 let preferredAccount = null;
+let minCredits = 20;
 try {
-  preferredAccount = JSON.parse(fs.readFileSync(ACCOUNTS_PREF_FILE, 'utf8')) || null;
+  const raw = JSON.parse(fs.readFileSync(ACCOUNTS_PREF_FILE, 'utf8'));
+  if (raw && ('preferredAccount' in raw || 'minCredits' in raw)) {
+    preferredAccount = raw.preferredAccount || null;
+    const mc = Number(raw.minCredits);
+    if (Number.isFinite(mc) && mc >= 0) minCredits = Math.floor(mc);
+  } else {
+    preferredAccount = raw || null;
+  }
 } catch {
   preferredAccount = null;
+  minCredits = 20;
 }
-function savePreferredAccount() {
+function saveAccountsState() {
   try {
-    fs.writeFileSync(ACCOUNTS_PREF_FILE, JSON.stringify(preferredAccount, null, 2), 'utf8');
+    fs.writeFileSync(ACCOUNTS_PREF_FILE, JSON.stringify({ preferredAccount, minCredits }, null, 2), 'utf8');
   } catch {}
 }
 
@@ -199,6 +208,7 @@ const server = http.createServer(async (req, res) => {
         activeVersions,
         profiles: listProfiles(),
         preferredAccount,
+        minCredits,
         lastPollAt,
         geminiApiConfigured: geminiApiConfigured(),
         textProvider: geminiApiConfigured() ? 'api-local' : 'extensao'
@@ -313,9 +323,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
-    // Lista de contas da pool + conta preferencial escolhida no painel.
+    // Lista de contas da pool + preferencial + crédito mínimo do automático.
     if (url.pathname === '/api/accounts' && req.method === 'GET') {
-      return json(res, 200, { profiles: listProfiles(), preferredAccount });
+      return json(res, 200, { profiles: listProfiles(), preferredAccount, minCredits });
     }
 
     if (url.pathname === '/api/accounts/prefer' && req.method === 'POST') {
@@ -323,8 +333,38 @@ const server = http.createServer(async (req, res) => {
       preferredAccount = body.profileId
         ? { profileId: body.profileId, accountPath: body.accountPath || '' }
         : null;
-      savePreferredAccount();
-      return json(res, 200, { preferredAccount, profiles: listProfiles() });
+      saveAccountsState();
+      return json(res, 200, { preferredAccount, minCredits, profiles: listProfiles() });
+    }
+
+    if (url.pathname === '/api/accounts/min-credits' && req.method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const value = Math.floor(Number(body.minCredits));
+      minCredits = Number.isFinite(value) && value >= 0 ? Math.min(value, 100000) : 20;
+      saveAccountsState();
+      return json(res, 200, { preferredAccount, minCredits, profiles: listProfiles() });
+    }
+
+    // Consulta saldos de um perfil (job flow_info direcionado; o resultado
+    // atualiza a pool via /result). Usado pelo botão Atualizar do painel.
+    if (url.pathname === '/api/accounts/refresh' && req.method === 'POST') {
+      const body = await readBody(req).catch(() => ({}));
+      const id = randomUUID();
+      jobs.set(id, {
+        id,
+        type: 'flow_info',
+        payload: {
+          projectUrl: '',
+          aspectRatio: '9:16',
+          maxCreditsPerClip: 10,
+          ...(body.profileId ? { profileId: body.profileId } : {}),
+          ...(body.accountPath ? { accountPath: body.accountPath } : {})
+        },
+        targetProfile: body.profileId || null,
+        status: 'pending',
+        createdAt: Date.now()
+      });
+      return json(res, 200, { id });
     }
 
     // Abre a tela de login do Google (Adicionar conta) num perfil da extensão.

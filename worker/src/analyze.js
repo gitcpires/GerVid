@@ -362,10 +362,14 @@ export async function pickFlowProfile({ excludeProfile = '', aspectRatio = '9:16
   } catch {}
 
   // Conta preferencial escolhida manualmente no painel tem prioridade.
+  // No automático, só entram contas com créditos >= mínimo definido pelo usuário (padrão 20).
   let preferred = null;
+  let minCredits = 20;
   try {
-    const r = await fetch(`${BRIDGE}/api/accounts`, { signal: AbortSignal.timeout(5000) });
-    preferred = (await r.json())?.preferredAccount || null;
+    const data = await (await fetch(`${BRIDGE}/api/accounts`, { signal: AbortSignal.timeout(5000) })).json();
+    preferred = data?.preferredAccount || null;
+    const mc = Number(data?.minCredits);
+    if (Number.isFinite(mc) && mc >= 0) minCredits = mc;
   } catch {}
 
   const now = Date.now();
@@ -375,14 +379,14 @@ export async function pickFlowProfile({ excludeProfile = '', aspectRatio = '9:16
 
   const attempts = [];
   const seen = new Set();
-  const pushAttempt = (profileId, accountPath) => {
+  const pushAttempt = (profileId, accountPath, isPreferred = false) => {
     const key = `${profileId || ''}|${accountPath || ''}`;
     if (seen.has(key)) return;
     seen.add(key);
-    attempts.push({ profileId: profileId || '', accountPath: accountPath || '' });
+    attempts.push({ profileId: profileId || '', accountPath: accountPath || '', isPreferred });
   };
   if (preferred?.profileId && preferred.profileId !== excludeProfile) {
-    pushAttempt(preferred.profileId, preferred.accountPath || '');
+    pushAttempt(preferred.profileId, preferred.accountPath || '', true);
   }
   for (const p of candidates) pushAttempt(p.profileId, p.accountPath || '');
   pushAttempt('', '');
@@ -397,7 +401,8 @@ export async function pickFlowProfile({ excludeProfile = '', aspectRatio = '9:16
         accountPath: att.accountPath
       });
       if (info?.ok && info.projeto && info.modelo) {
-        const need = info.modelo.custoMinimo ?? 0;
+        const clipNeed = info.modelo.custoMinimo ?? 0;
+        const need = att.isPreferred ? clipNeed : Math.max(clipNeed, minCredits || 0);
         if (info.creditos == null || info.creditos >= need) {
           return { profileId: att.profileId || null, accountPath: info.conta || att.accountPath || '', info };
         }
