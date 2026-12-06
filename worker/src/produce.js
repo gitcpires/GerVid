@@ -45,6 +45,43 @@ function flowPrompt(scene, useFlowAudio) {
   return `${base} Vertical 9:16 cinematic animation, one continuous shot. Add a consistent Brazilian Portuguese male narrator voice-over (not lip-sync dialogue), speaking clearly and naturally, exactly this line and nothing else: "${line}"`;
 }
 
+// Reformula um prompt barrado pelos filtros do Veo (MEDO/PERIGO costumam ser
+// falso positivo em cenas ilustradas): troca palavras de desastre/violência
+// por descrições calmas e reduz a ação ao essencial.
+function sanitizeFlowPrompt(scene, useFlowAudio) {
+  const replacements = [
+    [/\bcollaps\w*/gi, 'fade'],
+    [/\bcrumbl\w*/gi, 'shift gently'],
+    [/\bearthquake\b/gi, 'low rumble'],
+    [/\btremor\b/gi, 'gentle rumble'],
+    [/\bdestroy\w*/gi, 'fade'],
+    [/\bdebris\b/gi, 'rain drops'],
+    [/\bfalling\b/gi, 'moving'],
+    [/\bbroken\b/gi, 'worn'],
+    [/\bcracked\b/gi, 'lined'],
+    [/\bshattered\b/gi, 'marked'],
+    [/\bdanger\w*/gi, 'unease'],
+    [/\bpanic\w*/gi, 'unease'],
+    [/\bterrified\b/gi, 'worried'],
+    [/\bscream\w*/gi, 'gasp'],
+    [/\bblood\w*/gi, 'shadow'],
+    [/\bdeath\b/gi, 'silence'],
+    [/\bkill\w*/gi, 'fade'],
+    [/\bdesabamento\b/gi, 'barulho estranho'],
+    [/\btremor\b/gi, 'som baixo'],
+    [/\bperigo\b/gi, 'suspeita'],
+    [/\bgrito\b/gi, 'suspiro'],
+    [/\bmedo\b/gi, 'inquietação']
+  ];
+  const apply = (text) => replacements.reduce((acc, [re, val]) => acc.replace(re, val), String(text || ''));
+  const calmScene = {
+    ...scene,
+    videoPrompt: apply(scene.videoPrompt || scene.imagemPrompt || ''),
+    narracao: apply(scene.narracao || '')
+  };
+  return `${flowPrompt(calmScene, useFlowAudio)} Calm safe indoor atmosphere, gentle motion only, no danger, no disaster, no falling objects.`;
+}
+
 function hashOf(parts) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 }
@@ -276,17 +313,60 @@ export async function produceProject(id, {
 
     if (!fileReady(flowRaw, 10000)) {
       const firstFrameMediaId = project.flowScenes[i]?.firstFrameMediaId || '';
-      const animated = await animateImageViaFlow({
-        prompt: flowPrompt(scene, useFlowAudio),
+      const tryAnimate = (prompt) => animateImageViaFlow({
+        prompt,
         image: firstFrameMediaId ? null : imagePayload(image),
         imageMediaId: firstFrameMediaId,
         projectUrl: project.flowProjectUrl,
         aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
         maxCreditsPerClip: flowMaxCreditsPerClip
       });
+
+      let animated = null;
+      let flowError = null;
+      try {
+        animated = await tryAnimate(flowPrompt(scene, useFlowAudio));
+      } catch (e) {
+        flowError = e;
+        if (/FILTER|PUBLIC_ERROR/i.test(String(e.message || ''))) {
+          console.warn(`[flow] cena ${i + 1} barrada pelo filtro (${e.message}); tentando prompt reformulado...`);
+          try {
+            animated = await tryAnimate(sanitizeFlowPrompt(scene, useFlowAudio));
+          } catch (e2) {
+            flowError = e2;
+          }
+        }
+      }
+
+      if (!animated) {
+        // Degrada só esta cena para slideshow+TTS: a história continua sem abortar o vídeo.
+        const fallbackClip = path.join(dir, `scene${n}-fallback.mp4`);
+        setProgress({
+          stage: 'flow-fallback',
+          scene: i + 1,
+          percent: base + Math.round(30 / total),
+          message: `Cena ${i + 1}/${total}: Flow não gerou (${flowError?.message || 'erro'}); usando slideshow com TTS nesta cena...`
+        });
+        if (!fileReady(fallbackClip, 10000)) {
+          if (!fileReady(audio, 1000) || !fileReady(subs)) {
+            await generateVoice(scene.narracao, audio, subs, { width, height });
+          }
+          await renderScene({ image, audio, subs, out: fallbackClip, index: i, width, height });
+        }
+        project.flowScenes[i] = {
+          ...(project.flowScenes[i] || {}),
+          audioSource: 'tts-slideshow',
+          flowError: String(flowError?.message || flowError)
+        };
+        saveProject(project);
+        sceneFiles.push(fallbackClip);
+        continue;
+      }
+
       if (animated.buffer.length < 10000) throw new Error('O clipe devolvido pelo Flow é pequeno demais.');
       fs.writeFileSync(flowRaw, animated.buffer);
       project.flowScenes[i] = {
+        ...(project.flowScenes[i] || {}),
         mediaId: animated.mediaId,
         imageMediaId: animated.imageMediaId,
         modelo: animated.modelo,
