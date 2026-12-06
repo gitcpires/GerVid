@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PROJECTS_DIR } from './config.js';
 import { getProject, loadStyleImages, saveProject } from './director.js';
 import { generateImageViaFlow, generateImageWithRefs } from './images.js';
+import { ensureFlowProject } from './analyze.js';
 
 // Avatares dos personagens: retrato gerado no Flow para cada personagem do roteiro.
 // Depois de aprovados, viram referência fixa nas imagens de todas as cenas.
@@ -77,6 +78,16 @@ export async function generateProjectAvatars(id, { force = false } = {}) {
 
   const dir = avatarDir(id);
   fs.mkdirSync(dir, { recursive: true });
+
+  try {
+    const opened = await ensureFlowProject({ projectUrl: project.flowProjectUrl || '' });
+    if (opened?.projectUrl && !project.flowProjectUrl) {
+      project.flowProjectUrl = opened.projectUrl;
+      saveProject(project);
+    }
+  } catch (e) {
+    console.warn(`[avatares] abertura automática do projeto falhou (${e.message}); seguindo para o fallback...`);
+  }
   const styleRefs = loadStyleImages(project);
   const lock = styleLock(project);
   const previous = Array.isArray(project.avatars) ? project.avatars : [];

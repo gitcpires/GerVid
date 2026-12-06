@@ -46,6 +46,8 @@ async function postResult(id, out) {
 }
 
 async function execute(job) {
+  if (job.type === 'flow_open_project') return openFlowProject(job.payload || {});
+
   if (job.type !== 'flow_animate' && job.type !== 'flow_info' && job.type !== 'flow_image') {
     return { ok: false, error: `comando do Flow desconhecido: ${job.type}` };
   }
@@ -65,6 +67,53 @@ async function execute(job) {
 
   const timeoutMs = job.type === 'flow_info' ? 90 * 1000 : job.type === 'flow_image' ? 6 * 60 * 1000 : 15 * 60 * 1000;
   return callMain(job.type, job.payload || {}, timeoutMs, transport);
+}
+
+// Garante um projeto do Flow aberto nesta aba: se já houver, devolve a URL;
+// se não, clica em "New project" (e confirma um eventual diálogo) até a URL
+// ganhar /project/<id>. O Flow é SPA: criar projeto não recarrega o documento.
+async function openFlowProject(payload = {}) {
+  const wanted = String(payload.projectUrl || '').match(/project\/([0-9a-f-]{36})/i)?.[1] || '';
+  const currentId = () => (location.href.match(/project\/([0-9a-f-]{36})/i) || [])[1] || '';
+
+  if (currentId() && (!wanted || currentId() === wanted)) {
+    return { ok: true, data: { projectUrl: location.href, projectId: currentId(), alreadyOpen: true } };
+  }
+  if (wanted && currentId() && currentId() !== wanted) {
+    return { ok: false, error: 'A aba do Flow está aberta em outro projeto. Abra o projeto desejado e tente de novo.' };
+  }
+
+  const textOf = (el) => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().toLowerCase();
+  const clickable = () => [...document.querySelectorAll('button, a, [role="button"]')];
+
+  const deadline = Date.now() + 90000;
+  let clickedNew = false;
+  while (Date.now() < deadline) {
+    if (currentId() && (!wanted || currentId() === wanted)) {
+      return { ok: true, data: { projectUrl: location.href, projectId: currentId(), created: clickedNew } };
+    }
+
+    if (!clickedNew) {
+      const btn = clickable().find((el) => /new project|create project|novo projeto|criar projeto/.test(textOf(el)));
+      if (btn) {
+        clickedNew = true;
+        btn.click();
+      }
+    } else {
+      // Diálogo opcional de criação (nome + criar/concluir).
+      const confirm = clickable().find((el) => /^(create|criar|done|concluído|concluido|ok)$/.test(textOf(el)));
+      if (confirm) confirm.click();
+    }
+    await sleep(1000);
+  }
+
+  if (currentId()) {
+    return { ok: true, data: { projectUrl: location.href, projectId: currentId(), created: clickedNew } };
+  }
+  return {
+    ok: false,
+    error: 'Não encontrei o botão de criar projeto no Flow nesta aba. Abra manualmente um projeto uma vez e tente de novo.'
+  };
 }
 
 function callMain(action, payload, timeoutMs = 15 * 60 * 1000, transport = 'event') {

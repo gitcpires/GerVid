@@ -340,6 +340,12 @@ async function fetchImage(src) {
   return { buffer: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || 'image/png' };
 }
 
+// Garante um projeto do Flow aberto na aba (cria um novo se não houver nenhum).
+export async function ensureFlowProject({ projectUrl = '' } = {}) {
+  const result = await enqueueAndWait('flow_open_project', { projectUrl }, 180);
+  return result?.data || result || {};
+}
+
 // Diagnóstico da aba do Flow (projeto, trap, WIZ e executor MAIN), sem gerar nada.
 export async function getFlowDiag({ projectUrl = '' } = {}) {
   const result = await enqueueAndWait('flow_diag', { projectUrl }, 120);

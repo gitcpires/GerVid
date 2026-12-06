@@ -16,7 +16,7 @@ import {
   renderScene
 } from './video.js';
 import { addMusic, generateDarkMusic } from './music.js';
-import { animateImageViaFlow, getFlowInfo } from './analyze.js';
+import { animateImageViaFlow, ensureFlowProject, getFlowInfo } from './analyze.js';
 
 function fileReady(file, minBytes = 1) {
   try {
@@ -281,6 +281,12 @@ export async function produceProject(id, {
         percent: 1,
         message: 'Verificando projeto, modelo e créditos do Flow...'
       });
+      try {
+        const opened = await ensureFlowProject({ projectUrl: project.flowProjectUrl });
+        if (opened?.projectUrl && !project.flowProjectUrl) project.flowProjectUrl = opened.projectUrl;
+      } catch (e) {
+        console.warn(`[flow] abertura automática do projeto falhou (${e.message}); seguindo para a verificação...`);
+      }
       const flowInfo = await getFlowInfo({
         projectUrl: project.flowProjectUrl,
         aspectRatio: plat.aspect === '16:9' ? '16:9' : '9:16',
