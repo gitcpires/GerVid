@@ -354,6 +354,7 @@ const server = http.createServer(async (req, res) => {
         modelo: body.modelo || '',
         updatedAt: Date.now()
       });
+      saveAccountsState();
       return json(res, 200, { ok: true });
     }
 
