@@ -1205,6 +1205,43 @@
       }
     }
 
+    // Começar um vídeo novo limpa o estado do anterior (referências, ideias,
+    // roteiro e produção). A biblioteca de avatares salvos NÃO é apagada.
+    function tkResetForNewProject() {
+      tkImages.fill(null);
+      tkRenderSlots();
+      tkChosenIdea = -1;
+      tkProject = null;
+
+      const linkEl = document.getElementById('tkLink');
+      if (linkEl) linkEl.value = '';
+
+      document.getElementById('tkIdeasBox')?.classList.add('hidden');
+      document.getElementById('tkScriptBox')?.classList.add('hidden');
+      document.getElementById('tkProduceBox')?.classList.add('hidden');
+      document.getElementById('tkAvatarSaveBox')?.classList.add('hidden');
+
+      const scriptEl = document.getElementById('tkScript');
+      if (scriptEl) scriptEl.value = '';
+      const chars = document.getElementById('tkCharacterSheet');
+      if (chars) chars.innerHTML = '';
+      const scenes = document.getElementById('tkSceneCount');
+      if (scenes) scenes.textContent = '';
+      const previews = document.getElementById('tkAvatarPreviews');
+      if (previews) previews.innerHTML = '';
+
+      const bar = document.getElementById('tkProgressBar');
+      if (bar) bar.style.width = '0%';
+      const ptext = document.getElementById('tkProgressText');
+      if (ptext) ptext.textContent = '';
+      const video = document.getElementById('tkVideo');
+      if (video) {
+        video.removeAttribute('src');
+        if (video.load) video.load();
+        video.classList.add('hidden');
+      }
+    }
+
     window.tkAnalyze = async function () {
       const link = document.getElementById('tkLink').value.trim();
       const images = tkImages.filter(Boolean);
@@ -1216,9 +1253,7 @@
       const btn = document.getElementById('tkAnalyzeBtn');
       btn.disabled = true;
       btn.textContent = 'Analisando...';
-      tkChosenIdea = -1;
-      document.getElementById('tkIdeasBox').classList.add('hidden');
-      document.getElementById('tkScriptBox').classList.add('hidden');
+      tkResetForNewProject();
 
       try {
         tkSetStep(1, 'Analisando a referência e o estilo...');
