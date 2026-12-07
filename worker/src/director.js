@@ -274,7 +274,8 @@ export function listProjects() {
           duration: p.duration,
           status: p.status,
           link: p.link,
-          title: p.script?.titulo || p.ideas?.[p.chosenIdea]?.titulo || ''
+          title: p.script?.titulo || p.ideas?.[p.chosenIdea]?.titulo || '',
+          tabClosed: Boolean(p.tabClosed)
         };
       } catch {
         return null;
@@ -458,12 +459,42 @@ export async function analyzeProject(id) {
   return project;
 }
 
+function recreationLines(recreate, previousIdeas, round, angle) {
+  if (!recreate) return [`Ângulo de variação desta rodada: ${angle}.`];
+  const lines = [
+    `RODADA ${round} — RECRIAR IDEIAS: o usuário não gostou das ideias anteriores. Gere 3 ideias TOTALMENTE NOVAS, com este ângulo de variação: ${angle}.`
+  ];
+  if (previousIdeas.length) {
+    lines.push('É PROIBIDO repetir título, premissa, cenário, ação central ou fechamento destas ideias anteriores:');
+    previousIdeas.forEach((it, i) => {
+      lines.push(`${i + 1}. "${it.titulo || ''}" — ${it.premissa || ''}`);
+    });
+    lines.push('Se uma ideia nova lembrar qualquer uma acima, descarte e invente outra bem diferente.');
+  }
+  return lines;
+}
+
 // Propõe 3 ideias originais de vídeo a partir da análise.
-export async function suggestIdeas(id) {
+export async function suggestIdeas(id, options = {}) {
   const project = readProject(id);
   if (!project.analysis) throw new Error('Analise a referência antes de pedir ideias');
 
+  const recreate = options.recreate === true;
+  const previousIdeas = Array.isArray(project.ideas) ? project.ideas : [];
+  const round = (Number(project.ideasRound) || 0) + 1;
+  const angles = [
+    'mude o cenário principal e a ação central em relação às ideias anteriores',
+    'comece por um desafio/brincadeira com regra simples e payoff visual',
+    'use construção/cooperação entre os personagens como motor da história',
+    'use um número musical/coreografia ou transformação visual como clímax',
+    'use uma corrida ou uma tarefa com tentativas cada vez maiores e mais engraçadas',
+    'coloque os personagens cuidando de um bicho/objeto do cenário com imprevistos'
+  ];
+  const angle = angles[Math.floor(Math.random() * angles.length)];
+  const recreateLines = recreationLines(recreate, previousIdeas, round, angle);
+
   const prompt = [
+    ...recreateLines,
     'Você é um roteirista de vídeos virais para TikTok.',
     `Com base nesta análise de estilo e referência, proponha EXATAMENTE 3 ideias ORIGINAIS de vídeo de ${project.duration} segundos para TikTok (9:16, narração em português do Brasil).`,
     'As histórias devem ser novas (não copie a do vídeo de referência nem os beats dela), mas seguir FIELMENTE o gênero, o tom, o ritmo, o universo visual e o MESMO formato de gancho da análise (o que a referência for: infantil, musical, humor, suspense etc.).',
@@ -521,6 +552,12 @@ export async function suggestIdeas(id) {
     throw new Error(project.error);
   }
   project.ideas = ideas;
+  project.ideasRound = round;
+  if (recreate) {
+    // Ideias novas invalidam a escolha e o roteiro gerados a partir das antigas.
+    project.chosenIdea = null;
+    project.script = null;
+  }
   project.status = 'ideias';
   project.error = null;
   writeProject(project);

@@ -508,6 +508,22 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Fecha/abre a aba do projeto no painel. Fica salvo no servidor (não só no
+    // navegador), então a aba não volta ao trocar 127.0.0.1 por localhost.
+    const tabMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/tab$/);
+    if (tabMatch && req.method === 'POST') {
+      try {
+        const id = decodeURIComponent(tabMatch[1]);
+        const body = await readBody(req);
+        const project = getProject(id);
+        project.tabClosed = body.closed === true;
+        saveProject(project);
+        return json(res, 200, { project: getProject(id) });
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+    }
+
     // Retrato de avatar de um personagem do projeto (preview no painel)
     const avatarPreviewMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/avatar\/(\d+)$/);
     if (avatarPreviewMatch && req.method === 'GET') {
@@ -634,12 +650,12 @@ const server = http.createServer(async (req, res) => {
             });
           }
           let body = {};
-          if (action === 'expand' || action === 'produce' || action === 'avatars') body = await readBody(req);
+          if (action === 'ideas' || action === 'expand' || action === 'produce' || action === 'avatars') body = await readBody(req);
           const job =
             action === 'analyze'
               ? () => analyzeProject(id)
               : action === 'ideas'
-                ? () => suggestIdeas(id)
+                ? () => suggestIdeas(id, { recreate: body.recreate === true })
                 : action === 'expand'
                   ? () => expandIdea(id, body.index ?? 0)
                   : action === 'avatars'

@@ -171,7 +171,13 @@
       <div id="tkIdeasBox" class="hidden bg-card border border-orange-500/30 rounded-2xl p-4 space-y-2.5">
         <div class="flex items-center justify-between">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-orange-400">2 · Escolha a história</h2>
-          <span class="text-[11px] text-zinc-500">3 ideias do Diretor</span>
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] text-zinc-500">3 ideias do Diretor</span>
+            <button type="button" id="tkRecreateIdeasBtn" onclick="tkRecreateIdeas()" title="Gera outras 3 ideias, sem repetir estas (mantém a mesma análise)"
+              class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">
+              ↻ Recriar ideias
+            </button>
+          </div>
         </div>
         <div id="tkIdeasList" class="space-y-2"></div>
       </div>
@@ -977,6 +983,45 @@
       }).join('');
     }
 
+    // Recria as ideias sem repetir as anteriores (mantém a mesma análise/referência).
+    window.tkRecreateIdeas = async function () {
+      if (!tkProject) return;
+      const btn = document.getElementById('tkRecreateIdeasBtn');
+      const hasScript = Boolean(tkProject.script?.cenas?.length);
+      if ((hasScript || tkChosenIdea >= 0) && !window.confirm('Recriar as ideias? As ideias atuais serão substituídas e o roteiro, se já foi criado, será descartado.')) return;
+      if (btn) { btn.disabled = true; btn.textContent = 'Recriando…'; }
+      try {
+        tkSetStep(2, 'Gerando ideias novas, diferentes das anteriores…');
+        tkSetStatus('O Diretor está gerando outras 3 ideias, sem repetir as anteriores… (pode levar 1-2 min)');
+        const id = tkProject.id;
+        await tkApi(`/api/projects/${id}/ideas`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ recreate: true })
+        });
+        tkProject = await tkWaitFor(id, 'ideias');
+        tkChosenIdea = -1;
+        // Limpa o roteiro anterior da tela (o servidor também descarta script/chosenIdea).
+        document.getElementById('tkScriptBox')?.classList.add('hidden');
+        const scriptEl = document.getElementById('tkScript');
+        if (scriptEl) scriptEl.value = '';
+        const chars = document.getElementById('tkCharacterSheet');
+        if (chars) chars.innerHTML = '';
+        const scenes = document.getElementById('tkSceneCount');
+        if (scenes) scenes.textContent = '';
+        const previews = document.getElementById('tkAvatarPreviews');
+        if (previews) previews.innerHTML = '';
+        tkRenderIdeas();
+        tkRenderProjectTabs();
+        tkSetStep(2, 'Escolha uma das ideias novas para ver o roteiro completo.');
+        tkSetStatus(`Pronto: ${tkProject.ideas.length} ideias novas geradas.`, 'ok');
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '↻ Recriar ideias'; }
+      }
+    };
+
     window.tkChooseIdea = async function (index) {
       if (!tkProject) return;
       tkChosenIdea = index;
@@ -1209,7 +1254,7 @@
       try {
         const d = await tkApi('/api/projects');
         const closed = new Set(tkClosedProjects());
-        const list = (d.projects || []).filter((p) => p.status !== 'finalizado' && !closed.has(p.id));
+        const list = (d.projects || []).filter((p) => p.status !== 'finalizado' && !p.tabClosed && !closed.has(p.id));
         const labels = { novo: 'novo', analisado: 'análise ✓', ideias: 'ideias', expandido: 'roteiro', produzindo: 'produzindo…', pronto: 'pronto ✓', erro: 'erro' };
         box.innerHTML = list.map((p) => {
           const active = tkProject && tkProject.id === p.id;
@@ -1218,18 +1263,52 @@
             <button type="button" onclick="tkOpenProject('${tkEsc(p.id)}')" class="tk-pressable px-2.5 py-1.5 text-[11px] font-semibold">${tkEsc(title)} <span class="font-normal opacity-80">${labels[p.status] || p.status}</span></button>
             <button type="button" title="Fechar aba (não apaga o projeto)" onclick="tkCloseProjectTab('${tkEsc(p.id)}', event)" class="tk-pressable px-1.5 py-1.5 text-[11px] opacity-80 hover:opacity-100">×</button>
           </span>`;
-        }).join('') + `<button type="button" onclick="tkNewProjectTab()" class="tk-pressable shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-dashed border-zinc-600 text-zinc-300">＋ Novo projeto</button>`;
+        }).join('') + (list.length > 1 ? `<button type="button" title="Fecha todas as abas de projetos (os arquivos continuam salvos)" onclick="tkCloseAllProjectTabs()" class="tk-pressable shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-border bg-card text-zinc-400">Fechar todas</button>` : '') + `<button type="button" onclick="tkNewProjectTab()" class="tk-pressable shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-dashed border-zinc-600 text-zinc-300">＋ Novo projeto</button>`;
       } catch {
         box.innerHTML = '';
       }
     }
 
-    window.tkCloseProjectTab = function (id, ev) {
+    window.tkCloseProjectTab = async function (id, ev) {
       if (ev) { ev.preventDefault(); ev.stopPropagation(); }
       tkMarkClosed(id);
+      // Salva no servidor também: sem isso, trocar 127.0.0.1 por localhost
+      // (outra origem) perdia a lista local e a aba antiga voltava a aparecer.
+      try {
+        await tkApi(`/api/projects/${id}/tab`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ closed: true })
+        });
+      } catch {}
       if (tkProject && tkProject.id === id) {
         tkResetForNewProject();
         tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
+      }
+      tkRenderProjectTabs();
+    };
+
+    // Fecha todas as abas de uma vez (limpa a barra de projetos antigos).
+    window.tkCloseAllProjectTabs = async function () {
+      if (!window.confirm('Fechar todas as abas de projetos? Elas somem da barra, mas os arquivos continuam salvos no servidor.')) return;
+      try {
+        const d = await tkApi('/api/projects');
+        for (const p of (d.projects || [])) {
+          if (p.status === 'finalizado' || p.tabClosed) continue;
+          tkMarkClosed(p.id);
+          try {
+            await tkApi(`/api/projects/${p.id}/tab`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ closed: true })
+            });
+          } catch {}
+        }
+        tkResetForNewProject();
+        tkSetStep(1, 'Cole o link e/ou envie imagens de estilo para começar.');
+        tkSetStatus('Todas as abas foram fechadas. Os projetos antigos continuam salvos no servidor.', 'ok');
+      } catch (e) {
+        tkSetStatus(e.message, 'erro');
       }
       tkRenderProjectTabs();
     };
@@ -1291,6 +1370,14 @@
 
     window.tkOpenProject = async function (id) {
       try {
+        // Abrir explicitamente a aba marca tabClosed=false no servidor.
+        try {
+          await tkApi(`/api/projects/${id}/tab`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ closed: false })
+          });
+        } catch {}
         const d = await tkApi(`/api/projects/${id}`);
         tkProject = d.project;
         await tkLoadProjectIntoPanel(tkProject);
@@ -1324,7 +1411,7 @@
         const d = await tkApi('/api/projects');
         const closed = new Set(tkClosedProjects());
         const cand = (d.projects || []).find((p) =>
-          !closed.has(p.id) && ['analisado', 'ideias', 'expandido', 'produzindo', 'pronto'].includes(p.status));
+          !p.tabClosed && !closed.has(p.id) && ['analisado', 'ideias', 'expandido', 'produzindo', 'pronto'].includes(p.status));
         if (!cand) return;
         const detail = await tkApi(`/api/projects/${cand.id}`);
         const p = detail.project;
