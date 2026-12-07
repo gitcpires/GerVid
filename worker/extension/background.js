@@ -2,7 +2,7 @@
 // Consulta a ponte local, executa comandos no Chrome (conta já logada) e devolve o resultado.
 
 const BRIDGE = 'http://127.0.0.1:8765';
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const CAPS = ['gemini_ask', 'gemini_ask_images', 'gemini_read', 'gemini_image', 'gemini_image_ref', 'flow_animate', 'flow_image', 'flow_info', 'flow_open_project', 'flow_diag', 'open_url'].join(',');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -147,7 +147,7 @@ function patternMatches(url, pattern) {
   return new RegExp(`^${escaped}$`).test(url);
 }
 
-async function getFlowTab(projectUrl = '', accountPath = '') {
+async function getFlowTab(projectUrl = '', accountPath = '', { activate = false } = {}) {
   const wantedId = String(projectUrl || '').match(/project\/([0-9a-f-]{36})/)?.[1] || '';
   const tabs = await chrome.tabs.query({ url: ['https://flow.google.com/*'] });
   const allUsable = tabs.filter((t) => /\/project\/[0-9a-f-]{36}/i.test(t.url || ''));
@@ -170,9 +170,13 @@ async function getFlowTab(projectUrl = '', accountPath = '') {
     || usable[0];
 
   if (choose) {
-    await chrome.tabs.update(choose.id, { active: true });
-    if (choose.windowId != null) {
-      await chrome.windows.update(choose.windowId, { focused: true }).catch(() => {});
+    // Só foca a aba do Flow para gerar (animação/imagem). Consultas de
+    // saldo/diagnóstico rodam em segundo plano, sem trocar de aba.
+    if (activate) {
+      await chrome.tabs.update(choose.id, { active: true });
+      if (choose.windowId != null) {
+        await chrome.windows.update(choose.windowId, { focused: true }).catch(() => {});
+      }
     }
     return choose.id;
   }
@@ -264,7 +268,9 @@ async function runJob(job) {
   // Trabalhos do Flow rodam pelo content script da aba do projeto (executor MAIN).
   const FLOW_TYPES = ['flow_animate', 'flow_info', 'flow_image', 'flow_open_project'];
   if (FLOW_TYPES.includes(job.type)) {
-    const tabId = await getFlowTab(job.payload?.projectUrl || '', job.payload?.accountPath || '');
+    const tabId = await getFlowTab(job.payload?.projectUrl || '', job.payload?.accountPath || '', {
+      activate: job.type === 'flow_animate' || job.type === 'flow_image'
+    });
     await ensureFlowMain(tabId);
     await sleep(800 + Math.random() * 800);
     const msg = { type: 'gv_job', job };
