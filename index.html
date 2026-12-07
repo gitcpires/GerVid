@@ -130,10 +130,16 @@
                 <option value="shorts">Só Shorts</option>
               </select>
             </div>
-            <button type="button" id="tkSearchBtn" onclick="tkSearchYoutube()"
-              class="tk-pressable w-full py-2 rounded-xl bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">
-              Pesquisar no YouTube
-            </button>
+            <div class="flex gap-1.5">
+              <button type="button" id="tkSearchBtn" onclick="tkSearchYoutube()"
+                class="tk-pressable flex-1 py-2 rounded-xl bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">
+                Pesquisar no YouTube
+              </button>
+              <button type="button" id="tkClearSearchBtn" onclick="tkClearSearch()" title="Limpa palavra-chave, filtros e resultados da pesquisa"
+                class="tk-pressable px-3 py-2 rounded-xl bg-zinc-900 border border-border text-[11px] font-semibold text-zinc-400">
+                Limpar pesquisa
+              </button>
+            </div>
             <div class="space-y-1.5 border border-border rounded-xl p-2.5 bg-card/50 text-[11px] text-zinc-300">
               <p class="text-[10px] text-zinc-500">Filtros — só valem os **marcados**. Desmarcado (ou sem valor) = pesquisa sem esse filtro:</p>
               <label class="flex items-center gap-2">
@@ -1173,6 +1179,33 @@
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = 'Pesquisar no YouTube'; }
       }
+    };
+
+    // Limpa a pesquisa: palavra-chave, filtros, ordenação e resultados.
+    // (Não mexe no link de referência já escolhido acima.)
+    window.tkClearSearch = function () {
+      const queryEl = document.getElementById('tkSearchQuery');
+      if (queryEl) { queryEl.value = ''; queryEl.focus(); }
+      const kindEl = document.getElementById('tkSearchKind');
+      if (kindEl) kindEl.value = 'all';
+      ['tkFilterMinLikes', 'tkFilterMinComments', 'tkFilterMinViews', 'tkFilterMaxAge'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = false;
+      });
+      ['tkFilterMinLikesValue', 'tkFilterMinCommentsValue', 'tkFilterMinViewsValue', 'tkFilterMaxAgeValue'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      const unitEl = document.getElementById('tkFilterMaxAgeUnit');
+      if (unitEl) unitEl.value = 'months';
+      const sortEl = document.getElementById('tkSearchSort');
+      if (sortEl) sortEl.value = 'relevant';
+      const box = document.getElementById('tkSearchResults');
+      if (box) box.innerHTML = '';
+      const statusEl = document.getElementById('tkSearchStatus');
+      if (statusEl) statusEl.textContent = 'Pesquisa limpa. Digite uma palavra-chave para pesquisar.';
+      tkSearchResultsData = [];
+      tkYoutubeSearchUrl = '';
     };
 
     // Usa o resultado escolhido como referência: preenche o link, guarda o
