@@ -18,6 +18,7 @@ import { produceProject } from '../produce.js';
 import { approveProjectAvatar, generateProjectAvatars } from '../avatars.js';
 import { AVATARS_DIR, PROJECTS_DIR, WORKER_ROOT } from '../config.js';
 import { slugify } from '../util.js';
+import { searchYoutube, youtubeSearchUrl } from '../search.js';
 
 const PORT = Number(process.env.GERVID_BRIDGE_PORT || 8765);
 const jobs = new Map();
@@ -244,6 +245,24 @@ const server = http.createServer(async (req, res) => {
         lastPollAt,
         geminiApiConfigured: geminiApiConfigured(),
         textProvider: geminiApiConfigured() ? 'api-local' : 'extensao'
+      });
+    }
+
+    // Busca de referências no YouTube (vídeos e Shorts) por palavra-chave.
+    if (url.pathname === '/api/search/youtube' && req.method === 'GET') {
+      const query = (url.searchParams.get('q') || '').trim().slice(0, 120);
+      const rawKind = url.searchParams.get('kind') || 'all';
+      const kind = ['videos', 'shorts', 'all'].includes(rawKind) ? rawKind : 'all';
+      if (!query) return json(res, 400, { error: 'q (palavra-chave) obrigatorio' });
+      let results = [];
+      try {
+        results = await searchYoutube(query, kind);
+      } catch {}
+      return json(res, 200, {
+        query,
+        kind,
+        results,
+        youtubeUrl: youtubeSearchUrl(query, kind)
       });
     }
 

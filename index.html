@@ -118,6 +118,27 @@
         <input id="tkLink" type="url" placeholder="Cole o link do YouTube de referência"
           class="w-full bg-bg border border-border rounded-xl px-3 py-2 text-xs" />
 
+        <details id="tkSearchDetails" class="bg-bg border border-border rounded-xl px-3 py-2">
+          <summary class="cursor-pointer text-[11px] text-zinc-300">🔎 Pesquisar referência no YouTube — por palavra-chave</summary>
+          <div class="pt-2 space-y-2">
+            <div class="flex gap-1.5">
+              <input id="tkSearchQuery" type="search" onkeydown="if(event.key==='Enter'){event.preventDefault();tkSearchYoutube();}" placeholder="Ex.: cachorro engraçado, receita fácil, historinha infantil…"
+                class="flex-1 min-w-0 bg-card border border-border rounded-xl px-3 py-2 text-xs" />
+              <select id="tkSearchKind" class="bg-card border border-border rounded-xl px-2 py-2 text-xs shrink-0">
+                <option value="all" selected>Vídeos + Shorts</option>
+                <option value="videos">Só vídeos</option>
+                <option value="shorts">Só Shorts</option>
+              </select>
+            </div>
+            <button type="button" id="tkSearchBtn" onclick="tkSearchYoutube()"
+              class="tk-pressable w-full py-2 rounded-xl bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">
+              Pesquisar no YouTube
+            </button>
+            <p id="tkSearchStatus" class="text-[10px] text-zinc-500">Digite a palavra-chave e clique em Pesquisar. Ao escolher um resultado, o link dele entra como referência acima.</p>
+            <div id="tkSearchResults" class="space-y-2"></div>
+          </div>
+        </details>
+
         <details id="tkRefsDetails" class="bg-bg border border-border rounded-xl px-3 py-2">
           <summary class="cursor-pointer text-[11px] text-zinc-300">
             Imagens de referência — personagens e cenário
@@ -340,6 +361,9 @@
     let tkDuration = 60;
     let tkAnimation = 'flow';
     let tkChosenIdea = -1;
+    let tkReferenceNote = '';
+    let tkSearchResultsData = [];
+    let tkYoutubeSearchUrl = '';
 
     function tkRenderAnimationMode() {
       const select = document.getElementById('tkAnimation');
@@ -875,6 +899,8 @@
       tkImages.fill(null);
       tkRenderSlots();
       tkChosenIdea = -1;
+      tkReferenceNote = '';
+      tkSearchResultsData = [];
       tkProject = null;
 
       const linkEl = document.getElementById('tkLink');
@@ -933,6 +959,7 @@
             animation: tkAnimation,
             voiceMode: document.getElementById('tkVoiceMode')?.value || 'narrador',
             flowAudio: (document.getElementById('tkVoiceMode')?.value || 'narrador') !== 'tts',
+            referenceNote: tkReferenceNote || '',
             images: images.map(({ b64, mime, name }) => ({ b64, mime, name }))
           })
         });
@@ -1020,6 +1047,83 @@
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = '↻ Recriar ideias'; }
       }
+    };
+
+    // Pesquisa por palavra-chave no YouTube (vídeos e Shorts) para usar como referência.
+    window.tkSearchYoutube = async function () {
+      const queryEl = document.getElementById('tkSearchQuery');
+      const kindEl = document.getElementById('tkSearchKind');
+      const btn = document.getElementById('tkSearchBtn');
+      const statusEl = document.getElementById('tkSearchStatus');
+      const box = document.getElementById('tkSearchResults');
+      const query = (queryEl?.value || '').trim();
+      const kind = kindEl?.value || 'all';
+      if (!query) {
+        if (statusEl) statusEl.textContent = 'Digite uma palavra-chave para pesquisar.';
+        queryEl?.focus();
+        return;
+      }
+      tkYoutubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+      if (btn) { btn.disabled = true; btn.textContent = 'Pesquisando…'; }
+      if (statusEl) statusEl.textContent = 'Pesquisando no YouTube…';
+      if (box) box.innerHTML = '';
+      try {
+        const d = await tkApi(`/api/search/youtube?q=${encodeURIComponent(query)}&kind=${encodeURIComponent(kind)}`);
+        tkSearchResultsData = d.results || [];
+        tkYoutubeSearchUrl = d.youtubeUrl || tkYoutubeSearchUrl;
+        if (!tkSearchResultsData.length) {
+          if (box) box.innerHTML = `<p class="text-[11px] text-zinc-400">Nada encontrado aqui. <a href="${tkEsc(tkYoutubeSearchUrl)}" target="_blank" rel="noopener" class="text-orange-400 underline">Abrir a pesquisa no YouTube ↗</a>, escolher o vídeo e colar o link no campo acima.</p>`;
+          if (statusEl) statusEl.textContent = 'Nenhum resultado retornado pela busca automática.';
+          return;
+        }
+        if (box) {
+          box.innerHTML = tkSearchResultsData.map((r, i) => `
+            <div class="flex gap-2 bg-card border border-border rounded-xl p-2">
+              ${r.thumb ? `<img src="${tkEsc(r.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-24 h-14 object-cover rounded-lg shrink-0 bg-zinc-800" />` : ''}
+              <div class="min-w-0 flex-1 space-y-1">
+                <p class="text-[11px] font-semibold text-zinc-100 leading-snug">${tkEsc(r.title)}</p>
+                <p class="text-[10px] text-zinc-500">${r.kind === 'short' ? 'Shorts' : 'Vídeo'}${r.channel ? ` • ${tkEsc(r.channel)}` : ''}${r.views ? ` • ${tkEsc(r.views)}` : ''}${r.published ? ` • ${tkEsc(r.published)}` : ''}${r.length ? ` • ${tkEsc(r.length)}` : ''}</p>
+                <div class="flex gap-1.5 pt-0.5">
+                  <button type="button" onclick="tkUseYoutubeResult(${i})" class="tk-pressable px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">Usar como referência</button>
+                  <a href="${tkEsc(r.url)}" target="_blank" rel="noopener" class="tk-pressable px-2.5 py-1 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">Abrir ↗</a>
+                </div>
+              </div>
+            </div>`).join('');
+        }
+        if (statusEl) statusEl.textContent = `${tkSearchResultsData.length} resultados — clique em “Usar como referência” no vídeo/Shorts desejado.`;
+      } catch (e) {
+        if (box) box.innerHTML = `<p class="text-[11px] text-zinc-400">Não consegui pesquisar automaticamente (${tkEsc(e.message)}). <a href="${tkEsc(tkYoutubeSearchUrl)}" target="_blank" rel="noopener" class="text-orange-400 underline">Abrir a pesquisa no YouTube ↗</a> e colar o link no campo acima.</p>`;
+        if (statusEl) statusEl.textContent = 'Erro na pesquisa automática.';
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Pesquisar no YouTube'; }
+      }
+    };
+
+    // Usa o resultado escolhido como referência: preenche o link, guarda o
+    // título/contexto e tenta adicionar a miniatura como imagem de estilo.
+    window.tkUseYoutubeResult = async function (index) {
+      const r = tkSearchResultsData[Number(index)];
+      if (!r) return;
+      const linkEl = document.getElementById('tkLink');
+      if (linkEl) linkEl.value = r.url;
+      const meta = r.snippet || [r.channel, r.views, r.published, r.length ? `duração ${r.length}` : ''].filter(Boolean).join(' • ');
+      tkReferenceNote = [r.title, meta].filter(Boolean).join(' — ').slice(0, 500);
+      let thumbNote = '';
+      const slot = tkImages.findIndex((im) => !im);
+      if (slot >= 0 && r.thumb) {
+        try {
+          const res = await fetch(r.thumb);
+          if (res.ok) {
+            const dataUrl = await tkBlobToDataUrl(await res.blob());
+            tkImages[slot] = await tkDownscaleImage(dataUrl, `youtube-${r.id || index}.jpg`);
+            tkRenderSlots();
+            thumbNote = ' A miniatura entrou como imagem de referência.';
+          }
+        } catch {}
+      }
+      tkSetStatus(`Referência selecionada: "${r.title}".${thumbNote} Agora clique em Analisar referência.`, 'ok');
+      tkSetStep(1, 'Referência do YouTube selecionada — clique em Analisar referência.');
+      if (linkEl) linkEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
 
     window.tkChooseIdea = async function (index) {
@@ -1352,6 +1456,7 @@
 
       if (Array.isArray(p.ideas) && p.ideas.length) {
         tkChosenIdea = typeof p.chosenIdea === 'number' ? p.chosenIdea : -1;
+        tkReferenceNote = p.referenceNote || '';
         tkRenderIdeas();
         tkSetStep(2, 'Projeto restaurado: escolha uma ideia.');
       }
@@ -1445,6 +1550,7 @@
 
         if (Array.isArray(p.ideas) && p.ideas.length) {
           tkChosenIdea = typeof p.chosenIdea === 'number' ? p.chosenIdea : -1;
+        tkReferenceNote = p.referenceNote || '';
           tkRenderIdeas();
           tkSetStep(2, 'Projeto restaurado: escolha uma ideia.');
         }

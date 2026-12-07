@@ -195,7 +195,8 @@ export function createProject({
   animation = 'slideshow',
   flowAudio = true,
   voiceMode = undefined,
-  flowProjectUrl = ''
+  flowProjectUrl = '',
+  referenceNote = ''
 }) {
   const id = newId();
   const dir = ensureDir(projectDir(id));
@@ -228,6 +229,7 @@ export function createProject({
     voiceMode: resolvedVoiceMode,
     flowAudio: resolvedVoiceMode !== 'tts',
     flowProjectUrl: String(flowProjectUrl || '').trim(),
+    referenceNote: String(referenceNote || '').trim().slice(0, 500),
     styleImages: saved,
     status: 'novo',
     analysis: null,
@@ -398,6 +400,10 @@ export async function analyzeProject(id) {
   const basePrompt = [
     'Você é um diretor de vídeos virais para TikTok e YouTube.',
     project.link ? 'Analise o vídeo público de referência anexado nesta mensagem.' : '',
+    project.link ? `Link da referência: ${project.link}` : '',
+    project.referenceNote
+      ? `Título/contexto conhecidos da referência (use como contexto do tema; se conseguir abrir o link, priorize o vídeo): ${project.referenceNote}`
+      : '',
     project.styleImages.length
       ? 'As imagens anexadas definem o ESTILO VISUAL que o vídeo deve ter: personagens, cenário, paleta, textura e iluminação. Descreva-as com precisão para que o estilo possa ser reproduzido em novas cenas.'
       : 'Não há imagens de estilo; deduza o visual a partir da referência.',
