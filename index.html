@@ -90,11 +90,11 @@
         <p class="text-[11px] font-semibold text-zinc-200">Contas do Flow</p>
         <div class="flex gap-1.5">
           <button type="button" onclick="tkRefreshBalances()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">Atualizar saldos</button>
-          <button type="button" onclick="tkAddAccount('')" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">＋ Adicionar conta Google</button>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
         <button type="button" id="tkAutoToggle" onclick="tkToggleAuto()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-emerald-600 border border-emerald-500 text-[11px] font-semibold text-white">Automático: LIGADO</button>
+        <button type="button" onclick="tkAddAccount('')" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">＋ Adicionar conta</button>
         <button type="button" id="tkAuthBtn" onclick="tkAuthToggle()" class="tk-pressable px-2.5 py-1.5 rounded-lg bg-zinc-800 border border-border font-semibold text-zinc-200">Entrar com Google</button>
         <span id="tkAuthEmail" class="truncate"></span>
         <label class="ml-auto flex items-center gap-1.5">Crédito mínimo (automático):
@@ -656,10 +656,6 @@
                 <button type="button" onclick="tkRemoveAccount('${tkEsc(p.profileId)}', '${tkEsc(p.accountPath || '')}')" title="Remover esta conta da lista"
                   class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-red-300">
                   Excluir
-                </button>
-                <button type="button" onclick="tkAddAccount('${tkEsc(p.profileId)}')" title="Adicionar outra conta Google neste perfil"
-                  class="tk-pressable px-2 py-1 rounded-lg bg-zinc-800 border border-border text-[10px] font-semibold text-zinc-200">
-                  ＋ conta
                 </button>
               </div>
             </div>`;
