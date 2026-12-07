@@ -258,7 +258,16 @@
           if (auth.currentUser) await signOut(auth);
           else await signInWithPopup(auth, new GoogleAuthProvider());
         } catch (e) {
-          if (label) label.textContent = 'Login não concluído: ' + (e?.code || e?.message || e);
+          if (label) {
+            const code = e?.code || '';
+            label.textContent = code === 'auth/unauthorized-domain'
+              ? 'Domínio não autorizado no Firebase — use http://localhost:8765/'
+              : code === 'auth/popup-blocked'
+                ? 'Popup bloqueado pelo navegador — permita popups para este site'
+                : code === 'auth/popup-closed-by-user'
+                  ? 'Login cancelado'
+                  : 'Login não concluído: ' + (code || e?.message || e);
+          }
         }
       };
       window.__tkSaveSettings = async () => {
@@ -526,8 +535,14 @@
     };
 
     window.tkAuthToggle = async function () {
-      if (window.__tkAuthToggle) await window.__tkAuthToggle();
-      else tkSetStatus('Login do Firebase indisponível agora. O painel continua funcionando localmente.', 'erro');
+      const label = document.getElementById('tkAuthEmail');
+      if (window.__tkAuthToggle) {
+        if (label) label.textContent = 'Abrindo login do Google…';
+        await window.__tkAuthToggle();
+      } else {
+        if (label) label.textContent = 'Login indisponível aqui — use http://localhost:8765/';
+        tkSetStatus('Login Firebase indisponível nesta página. Abra o painel por http://localhost:8765/ e tente de novo.', 'erro');
+      }
     };
 
     // Interruptor Automático: LIGADO = maior crédito (acima do mínimo);
