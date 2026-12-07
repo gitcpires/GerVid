@@ -254,14 +254,37 @@ const server = http.createServer(async (req, res) => {
       const rawKind = url.searchParams.get('kind') || 'all';
       const kind = ['videos', 'shorts', 'all'].includes(rawKind) ? rawKind : 'all';
       if (!query) return json(res, 400, { error: 'q (palavra-chave) obrigatorio' });
+      // Filtros opcionais (caixinha marcada no painel): minLikes, minComments,
+      // minViews, maxAgeValue+maxAgeUnit. Sem marcar, o painel nem manda.
+      const numParam = (name) => {
+        const raw = url.searchParams.get(name);
+        if (raw == null || String(raw).trim() === '') return null;
+        const n = Number(raw);
+        return Number.isFinite(n) && n >= 0 ? n : null;
+      };
+      const AGE_UNITS = { days: 1, weeks: 7, months: 365 / 12, years: 365 };
+      const ageValue = numParam('maxAgeValue');
+      const ageUnit = AGE_UNITS[url.searchParams.get('maxAgeUnit')] ? url.searchParams.get('maxAgeUnit') : 'months';
+      const filters = {
+        minLikes: numParam('minLikes'),
+        minComments: numParam('minComments'),
+        minViews: numParam('minViews'),
+        maxAgeDays: ageValue != null ? ageValue * AGE_UNITS[ageUnit] : null
+      };
+      const rawSort = url.searchParams.get('sort') || 'relevant';
+      const sort = ['relevant', 'likes', 'comments', 'views', 'recent'].includes(rawSort) ? rawSort : 'relevant';
+
       let results = [];
       try {
-        results = await searchYoutube(query, kind);
+        results = await searchYoutube(query, kind, { filters, sort });
       } catch {}
+      const cleanFilters = Object.fromEntries(Object.entries(filters).filter(([, v]) => v != null));
       return json(res, 200, {
         query,
         kind,
         results,
+        filters: cleanFilters,
+        sort,
         youtubeUrl: youtubeSearchUrl(query, kind)
       });
     }

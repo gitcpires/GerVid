@@ -113,6 +113,12 @@ export function normalizeYoutubeResult(item, kind = 'all') {
     thumb: /^https?:\/\//i.test(thumb) ? thumb : youtubeThumbnail(id, cls),
     channel: String(item?.channel || '').trim().slice(0, 80),
     views: String(item?.views || '').trim().slice(0, 60),
+    viewsNum: item?.viewsNum ?? parseCount(item?.views),
+    likes: item?.likes ?? null,
+    comments: item?.comments ?? null,
+    publishedDate: String(item?.publishedDate || '').trim(),
+    publishedLabel: String(item?.publishedLabel || '').trim().slice(0, 60),
+    ageDays: item?.ageDays ?? parseRelativeAgeDays(item?.published),
     published: String(item?.published || '').trim().slice(0, 60),
     length: String(item?.length || '').trim().slice(0, 30),
     snippet: String(item?.snippet || '').trim().slice(0, 300),
@@ -135,6 +141,46 @@ async function fetchText(url, timeoutMs = 12000) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Converte contagens do YouTube ("22145", "1.234.567", "22 mil", "7,6 milhões") em número.
+export function parseCount(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value);
+  const s = String(value).trim().toLowerCase().replace(/\u00a0/g, ' ');
+  if (!s) return null;
+  let multiplier = 1;
+  if (/bilh/.test(s)) multiplier = 1e9;
+  else if (/milh/.test(s) || /\bmi\b/.test(s)) multiplier = 1e6;
+  else if (/mil/.test(s)) multiplier = 1e3;
+  const numMatch = s.match(/[\d][\d.,]*/);
+  if (!numMatch) return null;
+  let numStr = numMatch[0].replace(/\s+/g, '');
+  if (multiplier > 1) {
+    // Formato abreviado pt-BR: "7,6" (vírgula decimal) ou "1.234" (ponto milhar).
+    if (numStr.includes(',') && numStr.includes('.')) numStr = numStr.replace(/\./g, '').replace(',', '.');
+    else if (numStr.includes(',')) numStr = numStr.replace(',', '.');
+  } else {
+    numStr = numStr.replace(/[.,]/g, '');
+  }
+  const n = Number(numStr);
+  return Number.isFinite(n) ? Math.round(n * multiplier) : null;
+}
+
+// Idade aproximada em dias a partir de textos como "há 6 anos" / "3 weeks ago".
+export function parseRelativeAgeDays(text) {
+  const s = String(text || '').trim().toLowerCase();
+  if (!s) return null;
+  const m = s.match(/(\d+)\s*(ano|anos|year|years|mês|meses|mes|month|months|semana|semanas|week|weeks|dia|dias|day|days|hora|horas|hour|hours|minuto|minutos|minute|minutes)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2];
+  if (/^ano/.test(unit) || /^year/.test(unit)) return n * 365;
+  if (/mês|mes/.test(unit) || /^month/.test(unit)) return n * (365 / 12);
+  if (/^semana/.test(unit) || /^week/.test(unit)) return n * 7;
+  if (/^dia/.test(unit) || /^day/.test(unit)) return n;
+  if (/^hora/.test(unit) || /^hour/.test(unit)) return n / 24;
+  return n / 1440;
 }
 
 function segmentAt(html, start, markers, maxLen) {
@@ -224,7 +270,7 @@ export function parseYoutubeResultsPage(html, kind = 'all') {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(norm);
-    if (out.length >= 12) break;
+    if (out.length >= 24) break;
   }
   return out;
 }
@@ -319,7 +365,134 @@ async function searchBingWeb(query, kind) {
   return out;
 }
 
-function dedupe(list, kind) {
+const INNERTUBE_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_uaQ';
+
+async function fetchJson(url, body, timeoutMs = 9000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://www.youtube.com',
+        'User-Agent': UA
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Comentários: a página do vídeo não traz o total; ele vem no painel de
+// comentários da API interna (contextualInfo do header do painel).
+async function fetchCommentCount(videoId) {
+  const body = {
+    context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'pt-BR', gl: 'BR', platform: 'DESKTOP' } },
+    videoId
+  };
+  const json = await fetchJson(`https://www.youtube.com/youtubei/v1/next?key=${INNERTUBE_KEY}&prettyPrint=false`, body);
+  for (const panel of json?.engagementPanels || []) {
+    const section = panel?.engagementPanelSectionListRenderer;
+    if (!String(section?.panelIdentifier || '').includes('comments')) continue;
+    const runs = section?.header?.engagementPanelTitleHeaderRenderer?.contextualInfo?.runs || [];
+    const text = runs.map((r) => r?.text || '').join(' ').trim();
+    const count = parseCount(text);
+    if (count != null) return count;
+  }
+  return null;
+}
+
+// Enriquece um resultado com likes/views/data exatos (página do vídeo) e
+// total de comentários (API interna). Falha parcial mantém o que já tinha.
+export async function enrichYoutubeResult(item) {
+  const out = { ...item };
+  const [watchResult, commentsResult] = await Promise.allSettled([
+    fetchText(youtubeWatchUrl(item.id), 14000),
+    fetchCommentCount(item.id)
+  ]);
+
+  if (watchResult.status === 'fulfilled') {
+    const html = watchResult.value;
+    const likeMatch = html.match(/"likeCount":"(\d+)"/);
+    if (likeMatch) out.likes = parseCount(likeMatch[1]);
+    const viewsMatch = html.match(/"viewCount":"(\d+)"/);
+    if (viewsMatch) out.viewsNum = parseCount(viewsMatch[1]);
+    const dateMatch = html.match(/"publishDate":"([^"]+)"/);
+    if (dateMatch) {
+      out.publishedDate = dateMatch[1];
+      const ts = Date.parse(dateMatch[1]);
+      if (Number.isFinite(ts)) out.ageDays = Math.max(0, (Date.now() - ts) / 86400000);
+    }
+    const dateText = firstJsonString(html, /"dateText":\{"simpleText":"((?:\\.|[^"\\])+)"/);
+    if (dateText) out.publishedLabel = dateText;
+  }
+
+  if (commentsResult.status === 'fulfilled' && commentsResult.value != null) {
+    out.comments = commentsResult.value;
+  }
+  return out;
+}
+
+async function enrichYoutubeResults(list, limit = 12, concurrency = 4) {
+  const targets = list.slice(0, limit);
+  const enriched = new Map();
+  let cursor = 0;
+  async function worker() {
+    while (cursor < targets.length) {
+      const item = targets[cursor++];
+      try {
+        enriched.set(`${item.kind}:${item.id}`, await enrichYoutubeResult(item));
+      } catch {
+        enriched.set(`${item.kind}:${item.id}`, item);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) || 1 }, () => worker()));
+  return list.map((item) => enriched.get(`${item.kind}:${item.id}`) || item);
+}
+
+// Aplica filtros marcados (checkbox + valor). Sem marcar = sem filtrar.
+export function applyYoutubeFilters(list, filters = {}) {
+  const has = (v) => v != null && Number.isFinite(Number(v));
+  return list.filter((item) => {
+    if (has(filters.minLikes) && (item.likes == null || item.likes < Number(filters.minLikes))) return false;
+    if (has(filters.minComments) && (item.comments == null || item.comments < Number(filters.minComments))) return false;
+    if (has(filters.minViews) && (item.viewsNum == null || item.viewsNum < Number(filters.minViews))) return false;
+    if (has(filters.maxAgeDays) && (item.ageDays == null || item.ageDays > Number(filters.maxAgeDays))) return false;
+    return true;
+  });
+}
+
+export function sortYoutubeResults(list, sort = 'relevant') {
+  const out = [...list];
+  const desc = (get) => (a, b) => {
+    const av = get(a);
+    const bv = get(b);
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return bv - av;
+  };
+  if (sort === 'likes') out.sort(desc((x) => x.likes));
+  else if (sort === 'comments') out.sort(desc((x) => x.comments));
+  else if (sort === 'views') out.sort(desc((x) => x.viewsNum));
+  else if (sort === 'recent') out.sort((a, b) => {
+    const av = a.ageDays;
+    const bv = b.ageDays;
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return av - bv;
+  });
+  return out; // 'relevant' mantém a ordem do YouTube (melhores resultados)
+}
+
+function dedupe(list, kind, limit = 12) {
   const seen = new Set();
   const out = [];
   for (const item of list) {
@@ -330,11 +503,17 @@ function dedupe(list, kind) {
     seen.add(key);
     out.push(norm);
   }
-  return out.slice(0, 12);
+  return out.slice(0, limit);
 }
 
-// Busca no YouTube: direto na página de resultados; fallback para buscadores web.
-export async function searchYoutube(query, kind = 'all') {
+// Busca no YouTube: direto na página de resultados; fallback para buscadores
+// web. Enriquece likes/views/comentários/data, aplica os filtros marcados e
+// ordena. Sem nenhum filtro marcado, só ordena (padrão: relevância do YouTube).
+export async function searchYoutube(query, kind = 'all', options = {}) {
+  const filters = options.filters || {};
+  const sort = options.sort || 'relevant';
+  const hasFilters =
+    filters.minLikes != null || filters.minComments != null || filters.minViews != null || filters.maxAgeDays != null;
   let results = [];
   try {
     results = await searchYoutubeDirect(query, kind);
@@ -349,9 +528,19 @@ export async function searchYoutube(query, kind = 'all') {
       results = [...results, ...(await searchBingWeb(query, kind))];
     } catch {}
   }
-  const deduped = dedupe(results, kind);
-  for (const r of deduped) {
+
+  // Com filtros/ordenação por métrica, enriquece mais candidatos para ter
+  // margem de encontrar resultados que passem; sem filtro, só os exibidos.
+  let candidates = dedupe(results, kind, hasFilters ? 24 : 12);
+  for (const r of candidates) {
     if (!r.thumb) r.thumb = youtubeThumbnail(r.id, r.kind);
   }
-  return deduped;
+
+  if (options.details !== false) {
+    candidates = await enrichYoutubeResults(candidates, hasFilters ? 24 : 12, 4);
+  }
+
+  let finalList = hasFilters ? applyYoutubeFilters(candidates, filters) : candidates;
+  finalList = sortYoutubeResults(finalList, sort);
+  return finalList.slice(0, 12);
 }

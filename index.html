@@ -134,6 +134,47 @@
               class="tk-pressable w-full py-2 rounded-xl bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">
               Pesquisar no YouTube
             </button>
+            <div class="space-y-1.5 border border-border rounded-xl p-2.5 bg-card/50 text-[11px] text-zinc-300">
+              <p class="text-[10px] text-zinc-500">Filtros — só valem os **marcados**. Desmarcado (ou sem valor) = pesquisa sem esse filtro:</p>
+              <label class="flex items-center gap-2">
+                <input type="checkbox" id="tkFilterMinLikes" class="w-4 h-4 accent-orange-500" />
+                <span class="w-32 shrink-0">👍 Likes mínimo</span>
+                <input id="tkFilterMinLikesValue" type="number" min="0" step="any" inputmode="numeric" placeholder="ex.: 10000" class="w-28 bg-bg border border-border rounded-lg px-2 py-1 text-[11px]" />
+              </label>
+              <label class="flex items-center gap-2">
+                <input type="checkbox" id="tkFilterMinComments" class="w-4 h-4 accent-orange-500" />
+                <span class="w-32 shrink-0">💬 Comentários mín.</span>
+                <input id="tkFilterMinCommentsValue" type="number" min="0" step="any" inputmode="numeric" placeholder="ex.: 500" class="w-28 bg-bg border border-border rounded-lg px-2 py-1 text-[11px]" />
+              </label>
+              <label class="flex items-center gap-2">
+                <input type="checkbox" id="tkFilterMinViews" class="w-4 h-4 accent-orange-500" />
+                <span class="w-32 shrink-0">👁 Visualizações mín.</span>
+                <input id="tkFilterMinViewsValue" type="number" min="0" step="any" inputmode="numeric" placeholder="ex.: 100000" class="w-28 bg-bg border border-border rounded-lg px-2 py-1 text-[11px]" />
+              </label>
+              <div class="flex items-center gap-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" id="tkFilterMaxAge" class="w-4 h-4 accent-orange-500" />
+                  <span class="w-32 shrink-0">🗓 Publicado há no máx.</span>
+                </label>
+                <input id="tkFilterMaxAgeValue" type="number" min="0" step="any" inputmode="numeric" placeholder="ex.: 6" class="w-16 bg-bg border border-border rounded-lg px-2 py-1 text-[11px]" />
+                <select id="tkFilterMaxAgeUnit" class="bg-bg border border-border rounded-lg px-1.5 py-1 text-[11px]">
+                  <option value="days">dias</option>
+                  <option value="weeks">semanas</option>
+                  <option value="months" selected>meses</option>
+                  <option value="years">anos</option>
+                </select>
+              </div>
+              <label class="flex items-center gap-2 pt-0.5">
+                <span class="w-32 shrink-0">Ordenar por</span>
+                <select id="tkSearchSort" class="bg-bg border border-border rounded-lg px-2 py-1 text-[11px]">
+                  <option value="relevant" selected>Melhores resultados</option>
+                  <option value="likes">Mais likes</option>
+                  <option value="comments">Mais comentários</option>
+                  <option value="views">Mais visualizações</option>
+                  <option value="recent">Mais recentes</option>
+                </select>
+              </label>
+            </div>
             <p id="tkSearchStatus" class="text-[10px] text-zinc-500">Digite a palavra-chave e clique em Pesquisar. Ao escolher um resultado, o link dele entra como referência acima.</p>
             <div id="tkSearchResults" class="space-y-2"></div>
           </div>
@@ -1049,6 +1090,10 @@
       }
     };
 
+    function tkFmtCount(n) {
+      return n == null || n === '' ? '—' : Number(n).toLocaleString('pt-BR');
+    }
+
     // Pesquisa por palavra-chave no YouTube (vídeos e Shorts) para usar como referência.
     window.tkSearchYoutube = async function () {
       const queryEl = document.getElementById('tkSearchQuery');
@@ -1064,11 +1109,38 @@
         return;
       }
       tkYoutubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+      // Filtros: só entram na busca os que estiverem MARCADOS com valor válido.
+      const params = new URLSearchParams({ q: query, kind });
+      const checkedValue = (cbId, valId) => {
+        if (!document.getElementById(cbId)?.checked) return null;
+        const raw = (document.getElementById(valId)?.value || '').trim().replace(/\./g, '').replace(',', '.');
+        const n = Number(raw);
+        return Number.isFinite(n) && n >= 0 ? n : 'INVALID';
+      };
+      const minLikes = checkedValue('tkFilterMinLikes', 'tkFilterMinLikesValue');
+      const minComments = checkedValue('tkFilterMinComments', 'tkFilterMinCommentsValue');
+      const minViews = checkedValue('tkFilterMinViews', 'tkFilterMinViewsValue');
+      const maxAgeValue = checkedValue('tkFilterMaxAge', 'tkFilterMaxAgeValue');
+      if ([minLikes, minComments, minViews, maxAgeValue].includes('INVALID')) {
+        if (statusEl) statusEl.textContent = 'Um filtro está marcado mas sem valor válido — preencha o valor ou desmarque a caixinha.';
+        return;
+      }
+      if (minLikes != null) params.set('minLikes', String(minLikes));
+      if (minComments != null) params.set('minComments', String(minComments));
+      if (minViews != null) params.set('minViews', String(minViews));
+      if (maxAgeValue != null) {
+        params.set('maxAgeValue', String(maxAgeValue));
+        params.set('maxAgeUnit', document.getElementById('tkFilterMaxAgeUnit')?.value || 'months');
+      }
+      params.set('sort', document.getElementById('tkSearchSort')?.value || 'relevant');
+      const hasFilters = [minLikes, minComments, minViews, maxAgeValue].some((v) => v != null);
       if (btn) { btn.disabled = true; btn.textContent = 'Pesquisando…'; }
-      if (statusEl) statusEl.textContent = 'Pesquisando no YouTube…';
+      if (statusEl) statusEl.textContent = hasFilters
+        ? 'Pesquisando e filtrando por likes/comentários/views/data… (pode levar alguns segundos)'
+        : 'Pesquisando no YouTube e buscando likes/comentários/views de cada resultado…';
       if (box) box.innerHTML = '';
       try {
-        const d = await tkApi(`/api/search/youtube?q=${encodeURIComponent(query)}&kind=${encodeURIComponent(kind)}`);
+        const d = await tkApi(`/api/search/youtube?${params.toString()}`);
         tkSearchResultsData = d.results || [];
         tkYoutubeSearchUrl = d.youtubeUrl || tkYoutubeSearchUrl;
         if (!tkSearchResultsData.length) {
@@ -1082,7 +1154,7 @@
               ${r.thumb ? `<img src="${tkEsc(r.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-24 h-14 object-cover rounded-lg shrink-0 bg-zinc-800" />` : ''}
               <div class="min-w-0 flex-1 space-y-1">
                 <p class="text-[11px] font-semibold text-zinc-100 leading-snug">${tkEsc(r.title)}</p>
-                <p class="text-[10px] text-zinc-500">${r.kind === 'short' ? 'Shorts' : 'Vídeo'}${r.channel ? ` • ${tkEsc(r.channel)}` : ''}${r.views ? ` • ${tkEsc(r.views)}` : ''}${r.published ? ` • ${tkEsc(r.published)}` : ''}${r.length ? ` • ${tkEsc(r.length)}` : ''}</p>
+                <p class="text-[10px] text-zinc-500">${r.kind === 'short' ? 'Shorts' : 'Vídeo'}${r.channel ? ` • ${tkEsc(r.channel)}` : ''} • 👍 ${tkFmtCount(r.likes)} likes • 💬 ${tkFmtCount(r.comments)} comentários • 👁 ${tkFmtCount(r.viewsNum)} views${(r.publishedLabel || r.published) ? ` • 🗓 ${tkEsc(r.publishedLabel || r.published)}` : ''}${r.length ? ` • ${tkEsc(r.length)}` : ''}</p>
                 <div class="flex gap-1.5 pt-0.5">
                   <button type="button" onclick="tkUseYoutubeResult(${i})" class="tk-pressable px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-500 text-[11px] font-semibold text-white">Usar como referência</button>
                   <a href="${tkEsc(r.url)}" target="_blank" rel="noopener" class="tk-pressable px-2.5 py-1 rounded-lg bg-zinc-800 border border-border text-[11px] font-semibold text-zinc-200">Abrir ↗</a>
@@ -1091,6 +1163,10 @@
             </div>`).join('');
         }
         if (statusEl) statusEl.textContent = `${tkSearchResultsData.length} resultados — clique em “Usar como referência” no vídeo/Shorts desejado.`;
+        if (statusEl && d.filters && Object.keys(d.filters).length) {
+          const labels = { minLikes: 'likes mín.', minComments: 'comentários mín.', minViews: 'views mín.', maxAgeDays: 'tempo máx.' };
+          statusEl.textContent += ` Filtros aplicados: ${Object.keys(d.filters).map((k) => labels[k] || k).join(', ')}.`;
+        }
       } catch (e) {
         if (box) box.innerHTML = `<p class="text-[11px] text-zinc-400">Não consegui pesquisar automaticamente (${tkEsc(e.message)}). <a href="${tkEsc(tkYoutubeSearchUrl)}" target="_blank" rel="noopener" class="text-orange-400 underline">Abrir a pesquisa no YouTube ↗</a> e colar o link no campo acima.</p>`;
         if (statusEl) statusEl.textContent = 'Erro na pesquisa automática.';
@@ -1106,7 +1182,14 @@
       if (!r) return;
       const linkEl = document.getElementById('tkLink');
       if (linkEl) linkEl.value = r.url;
-      const meta = r.snippet || [r.channel, r.views, r.published, r.length ? `duração ${r.length}` : ''].filter(Boolean).join(' • ');
+      const meta = [
+        r.channel,
+        r.viewsNum != null ? `${tkFmtCount(r.viewsNum)} visualizações` : r.views,
+        r.likes != null ? `${tkFmtCount(r.likes)} likes` : '',
+        r.comments != null ? `${tkFmtCount(r.comments)} comentários` : '',
+        r.publishedLabel || r.published,
+        r.length ? `duração ${r.length}` : ''
+      ].filter(Boolean).join(' • ');
       tkReferenceNote = [r.title, meta].filter(Boolean).join(' — ').slice(0, 500);
       let thumbNote = '';
       const slot = tkImages.findIndex((im) => !im);
