@@ -36,12 +36,15 @@ function imagePayload(file) {
   };
 }
 
-function flowPrompt(scene, useFlowAudio) {
+function flowPrompt(scene, useFlowAudio, characterSpeak = false) {
   const base = String(scene.videoPrompt || scene.imagemPrompt || '').trim();
+  const line = String(scene.narracao || '').replace(/"/g, "'").trim();
+  if (characterSpeak) {
+    return `${base} Vertical 9:16 cinematic animation, one continuous shot. Audio: the on-screen character speaks clearly in Brazilian Portuguese, naturally lip-syncing exactly this line and nothing else: "${line}". The mouth moves naturally only while speaking this line. No narrator voice-over and no other voices.`;
+  }
   if (!useFlowAudio) {
     return `${base} Vertical 9:16 cinematic animation, one continuous shot. No dialogue, no singing and no narration; natural ambient sound only.`;
   }
-  const line = String(scene.narracao || '').replace(/"/g, "'").trim();
   return `${base} Vertical 9:16 cinematic animation, one continuous shot. Audio: ONLY one consistent adult male Brazilian Portuguese narrator voice-over (off-screen) speaks clearly and naturally, exactly this line and nothing else: "${line}". The on-screen character keeps the mouth completely closed and still for the whole clip (no talking, no singing, no lip-sync, no mouth movement), even while the narrator speaks. No other voices.`;
 }
 
@@ -98,10 +101,13 @@ function buildLocks(project) {
   }
   parts.push(mediumLock(project));
   // Trava de movimento/objetos: reduz boca mexendo com a narração e objetos sumindo/duplicando.
+  const mouthRule = project.voiceMode === 'personagens'
+    ? 'The character speaks only the scripted line with natural lip-sync (mouth moves only while speaking); otherwise silent, moving only subtly (blinking, breathing, slight head or body shift). No narrator voice-over.'
+    : 'The character stays silent with mouth completely closed and still (no talking, no singing, no lip-sync), moving only subtly (blinking, breathing, slight head or body shift).';
   parts.push(
     'MOTION LOCK: stable framing, only very slow gentle camera movement and one simple continuous action. ' +
     'Every object from the first frame stays present exactly once, in the same position and shape, for the whole clip: nothing appears, disappears, duplicates, melts or morphs. ' +
-    'The character stays silent with mouth completely closed and still (no talking, no singing, no lip-sync), moving only subtly (blinking, breathing, slight head or body shift).'
+    mouthRule
   );
   return parts;
 }
@@ -113,7 +119,7 @@ function withLocks(prompt, locks) {
 // Reformula um prompt barrado pelos filtros do Veo (MEDO/PERIGO costumam ser
 // falso positivo em cenas ilustradas): troca palavras de desastre/violência
 // por descrições calmas e reduz a ação ao essencial.
-function sanitizeFlowPrompt(scene, useFlowAudio) {
+function sanitizeFlowPrompt(scene, useFlowAudio, characterSpeak = false) {
   const replacements = [
     [/\bcollaps\w*/gi, 'fade'],
     [/\bcrumbl\w*/gi, 'shift gently'],
@@ -144,7 +150,7 @@ function sanitizeFlowPrompt(scene, useFlowAudio) {
     videoPrompt: apply(scene.videoPrompt || scene.imagemPrompt || ''),
     narracao: apply(scene.narracao || '')
   };
-  return `${flowPrompt(calmScene, useFlowAudio)} Calm safe indoor atmosphere, gentle motion only, no danger, no disaster, no falling objects. Only the narrator speaks; characters never talk or sing.`;
+  return `${flowPrompt(calmScene, useFlowAudio, characterSpeak)} Calm safe indoor atmosphere, gentle motion only, no danger, no disaster, no falling objects. ${characterSpeak ? 'Only the on-screen character speaks this line; no narrator voice-over.' : 'Only the narrator speaks; characters never talk or sing.'}`;
 }
 
 function hashOf(parts) {
@@ -158,6 +164,7 @@ function hashOf(parts) {
 export async function produceProject(id, {
   animation = undefined,
   flowAudio = undefined,
+  voiceMode = undefined,
   flowProjectUrl = '',
   flowMaxCreditsPerClip = 10,
   music = true,
@@ -173,7 +180,18 @@ export async function produceProject(id, {
     : project.animation === 'flow'
       ? 'flow'
       : 'slideshow';
-  const useFlowAudio = flowAudio === undefined ? project.flowAudio !== false : flowAudio !== false;
+  const resolvedVoiceMode =
+    voiceMode === 'personagens' || voiceMode === 'tts' || voiceMode === 'narrador'
+      ? voiceMode
+      : flowAudio === undefined
+        ? project.voiceMode === 'personagens' || project.voiceMode === 'tts'
+          ? project.voiceMode
+          : 'narrador'
+        : flowAudio === false
+          ? 'tts'
+          : 'narrador';
+  const characterSpeak = resolvedVoiceMode === 'personagens';
+  const useFlowAudio = resolvedVoiceMode !== 'tts';
   const effectiveMusicVolume = typeof musicVolume === 'number'
     ? musicVolume
     : mode === 'flow' && useFlowAudio
@@ -187,6 +205,7 @@ export async function produceProject(id, {
     baseScriptHash,
     mode,
     useFlowAudio,
+    voiceMode: resolvedVoiceMode,
     width,
     height
   });
@@ -230,6 +249,7 @@ export async function produceProject(id, {
   const total = script.cenas.length;
 
   project.animation = mode;
+  project.voiceMode = resolvedVoiceMode;
   project.flowAudio = useFlowAudio;
   project.flowProjectUrl = String(flowProjectUrl || project.flowProjectUrl || '').trim();
   if (!canResumeDir || !Array.isArray(project.flowScenes)) {
@@ -433,6 +453,12 @@ export async function produceProject(id, {
         : `Cena ${i + 1}/${total}: animando a imagem no Flow/Veo...`
     });
 
+    // Clipe de outro modo de voz é considerado vencido: regenera só esta cena.
+    if (project.flowScenes[i]?.voiceMode && project.flowScenes[i].voiceMode !== resolvedVoiceMode) {
+      fs.rmSync(flowRaw, { force: true });
+      fs.rmSync(flowClip, { force: true });
+    }
+
     if (!fileReady(flowRaw, 10000)) {
       const firstFrameMediaId = project.flowScenes[i]?.firstFrameMediaId || '';
       const tryAnimate = (prompt, { useMediaId = true } = {}) => animateImageViaFlow({
@@ -449,7 +475,7 @@ export async function produceProject(id, {
       let animated = null;
       let flowError = null;
       try {
-        animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio), locks));
+        animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio, characterSpeak), locks));
       } catch (e) {
         flowError = e;
         const msg = String(e.message || '');
@@ -468,7 +494,7 @@ export async function produceProject(id, {
               project.flowAccountPath = next.info.conta || '';
               if (next.info.projeto) project.flowProjectUrl = next.info.projeto;
               saveProject(project);
-              animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio), locks), { useMediaId: false });
+              animated = await tryAnimate(withLocks(flowPrompt(scene, useFlowAudio, characterSpeak), locks), { useMediaId: false });
             }
           } catch (e2) {
             flowError = e2;
@@ -476,7 +502,7 @@ export async function produceProject(id, {
         } else if (/FILTER|PUBLIC_ERROR/i.test(msg)) {
           console.warn(`[flow] cena ${i + 1} barrada pelo filtro (${e.message}); tentando prompt reformulado...`);
           try {
-            animated = await tryAnimate(withLocks(sanitizeFlowPrompt(scene, useFlowAudio), locks));
+            animated = await tryAnimate(withLocks(sanitizeFlowPrompt(scene, useFlowAudio, characterSpeak), locks));
           } catch (e2) {
             flowError = e2;
           }
@@ -518,6 +544,7 @@ export async function produceProject(id, {
         modeloNome: animated.modeloNome,
         custoPrevisto: animated.custoPrevisto,
         custoMedido: animated.custoMedido,
+        voiceMode: resolvedVoiceMode,
         generatedAt: new Date().toISOString()
       };
       saveProject(project);

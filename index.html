@@ -148,9 +148,13 @@
               <option value="flow" selected>Flow/Veo — animar cada imagem (recomendado)</option>
               <option value="slideshow">Slideshow — imagem parada com zoom/pan e TTS</option>
             </select>
-            <label id="tkFlowAudioLabel" class="flex items-center gap-2 text-[11px] text-zinc-300">
-              <input id="tkFlowAudio" type="checkbox" checked onchange="tkRenderAnimationMode()" class="accent-orange-500" />
-              Voz do Flow — só o narrador narra (TTS entra se o clipe vier sem voz)
+            <label id="tkFlowAudioLabel" class="block text-[11px] text-zinc-300">
+              <span class="block mb-1">Voz do vídeo</span>
+              <select id="tkVoiceMode" onchange="tkRenderAnimationMode()" class="w-full bg-card border border-border rounded-xl px-3 py-2 text-xs">
+                <option value="narrador" selected>Narrador — voz em off (como o último)</option>
+                <option value="personagens">Personagens falando as falas</option>
+                <option value="tts">Narração TTS externa</option>
+              </select>
             </label>
             <p id="tkAnimationHint" class="text-[10px] text-zinc-500"></p>
           </div>
@@ -208,7 +212,7 @@
             class="hidden w-full py-2.5 rounded-xl bg-zinc-800 border border-border text-center text-xs font-bold text-zinc-200">
             Baixar vídeo
           </a>
-          <button type="button" id="tkFinishBtn" onclick="tkDownloadAndFinish()" class="tk-pressable hidden w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition">Baixar e finalizar projeto</button>
+          <button type="button" id="tkFinishBtn" onclick="tkFinishProject()" class="tk-pressable hidden w-full py-2.5 rounded-xl bg-zinc-800 border border-red-900 text-xs font-bold text-red-300 transition">Encerrar projeto</button>
           <div id="tkAvatarSaveBox" class="hidden pt-2">
             <p class="text-[11px] font-semibold text-zinc-300 mb-1">Salvar personagem para os próximos vídeos</p>
             <p class="text-[10px] text-zinc-500 mb-2">Escolha um quadro com o personagem/estilo que você quer reutilizar.</p>
@@ -1032,7 +1036,7 @@
       const hint = document.getElementById('tkAnimationHint');
       const summary = document.getElementById('tkModeSummary');
       const produceBtn = document.getElementById('tkProduceBtn');
-      const flowAudio = document.getElementById('tkFlowAudio')?.checked !== false;
+      const voiceMode = document.getElementById('tkVoiceMode')?.value || 'narrador';
       if (label) label.classList.toggle('hidden', tkAnimation !== 'flow');
       if (hint) {
         hint.textContent = tkAnimation === 'flow'
@@ -1041,7 +1045,11 @@
       }
       if (summary) {
         summary.textContent = tkAnimation === 'flow'
-          ? (flowAudio ? 'Produção: Flow/Veo • voz do Flow' : 'Produção: Flow/Veo • narração TTS')
+          ? (voiceMode === 'personagens'
+            ? 'Produção: Flow/Veo • personagens falando'
+            : voiceMode === 'tts'
+              ? 'Produção: Flow/Veo • narração TTS'
+              : 'Produção: Flow/Veo • voz do Flow (narrador)')
           : 'Produção: Slideshow • narração TTS';
       }
       if (produceBtn) {
@@ -1609,7 +1617,8 @@
             duration: tkDuration,
             link,
             animation: tkAnimation,
-            flowAudio: document.getElementById('tkFlowAudio')?.checked !== false,
+            voiceMode: document.getElementById('tkVoiceMode')?.value || 'narrador',
+            flowAudio: (document.getElementById('tkVoiceMode')?.value || 'narrador') !== 'tts',
             images: images.map(({ b64, mime, name }) => ({ b64, mime, name }))
           })
         });
@@ -1833,7 +1842,8 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             animation: tkAnimation || tkProject.animation || 'flow',
-            flowAudio: document.getElementById('tkFlowAudio')?.checked !== false,
+            voiceMode: document.getElementById('tkVoiceMode')?.value || 'narrador',
+            flowAudio: (document.getElementById('tkVoiceMode')?.value || 'narrador') !== 'tts',
             music: true
           })
         });
@@ -1933,6 +1943,8 @@
         tkAnimation = p.animation;
         const sel = document.getElementById('tkAnimation');
         if (sel) sel.value = tkAnimation;
+        const vsel = document.getElementById('tkVoiceMode');
+        if (vsel && p.voiceMode) vsel.value = p.voiceMode;
         tkRenderAnimationMode();
       }
       const linkEl = document.getElementById('tkLink');
@@ -1996,16 +2008,7 @@
       }
     };
 
-    window.tkDownloadAndFinish = async function () {
-      if (!tkProject) return;
-      const a = document.createElement('a');
-      a.href = `${TK_API}/api/projects/${tkProject.id}/video`;
-      a.download = tkProject.output?.file || 'video.mp4';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      await tkFinishProject(true);
-    };
+    // Baixar vídeo usa o link #tkDownload (não fecha a aba). Encerrar é separado (tkFinishProject).
 
     // Restaura o último projeto após F5 (ideias, roteiro, etapa e imagens de referência).
     async function tkRestoreLastProject() {

@@ -194,6 +194,7 @@ export function createProject({
   images = [],
   animation = 'slideshow',
   flowAudio = true,
+  voiceMode = undefined,
   flowProjectUrl = ''
 }) {
   const id = newId();
@@ -210,6 +211,13 @@ export function createProject({
     saved.push(`style/${name}`);
   }
 
+  const resolvedVoiceMode =
+    voiceMode === 'personagens' || voiceMode === 'tts' || voiceMode === 'narrador'
+      ? voiceMode
+      : flowAudio === false
+        ? 'tts'
+        : 'narrador';
+
   const project = {
     id,
     createdAt: new Date().toISOString(),
@@ -217,7 +225,8 @@ export function createProject({
     duration: Number(duration) || 60,
     link: String(link || '').trim(),
     animation: animation === 'flow' ? 'flow' : 'slideshow',
-    flowAudio: flowAudio !== false,
+    voiceMode: resolvedVoiceMode,
+    flowAudio: resolvedVoiceMode !== 'tts',
     flowProjectUrl: String(flowProjectUrl || '').trim(),
     styleImages: saved,
     status: 'novo',
@@ -532,6 +541,12 @@ export async function expandIdea(id, index) {
   const wordsPerScene = useFlow ? '18 a 24 palavras' : '10 a 18 palavras';
   const sceneSeconds = useFlow ? '8 segundos' : '4 a 6 segundos';
   const videoSeconds = useFlow ? '8 segundos' : '5 segundos';
+  const voiceRule = project.voiceMode === 'personagens'
+    ? '- NARRACAO: escreva a FALA do personagem em cena, em primeira pessoa, como ele diria falando (nunca narração em terceira pessoa).'
+    : '- NARRACAO: escreva como narração em off do narrador (terceira pessoa quando couber), nunca como fala do personagem.';
+  const motionRule = project.voiceMode === 'personagens'
+    ? '- Nos prompts VIDEO, descreva UMA ação simples e contínua, com enquadramento estável e câmera muito lenta; o personagem FALA a sua fala com lip-sync natural (boca se move só ao falar), sem narrador em off, e cada objeto do primeiro quadro permanece exatamente igual durante toda a cena.'
+    : '- Nos prompts VIDEO, descreva UMA ação simples e contínua, com enquadramento estável e câmera muito lenta; o personagem fica de boca fechada e em silêncio o tempo todo (quem fala é só o narrador em off, sem dublagem/labial), e cada objeto do primeiro quadro permanece exatamente igual durante toda a cena.';
 
   const basePrompt = [
     'Você é um diretor de vídeos virais para TikTok.',
@@ -542,13 +557,14 @@ export async function expandIdea(id, index) {
     'Regras:',
     `- Exatamente ${sceneCount} cenas.`,
     `- Narração total de aproximadamente ${words} palavras (${wordsPerScene} por cena), em português do Brasil, no MESMO tom e gênero da análise (nunca force mistério/terror se a referência for humor, musical, infantil etc.).`,
+    voiceRule,
     '- Mantenha EXATAMENTE o mesmo personagem (aparência, roupa, idade) e o mesmo cenário em todas as cenas.',
     '- Repita EXATAMENTE a mesma descrição física completa do personagem em TODOS os prompts IMAGEM e VIDEO (mesmo rosto, cabelo, roupa e idade, palavra por palavra) para o personagem NÃO mudar entre cenas.',
     '- O PERSONAGEM do roteiro deve ser uma pessoa ficcional NOVA, claramente DIFERENTE da pessoa do vídeo de referência (rosto, penteado/cor do cabelo, roupas e cores diferentes); copie apenas o papel na história e o estilo visual, nunca a identidade ou a aparência da pessoa original.',
     '- Repita os mesmos descritores de estilo visual (traço, paleta e iluminação da análise) em todos os prompts IMAGEM.',
     '- Nos prompts IMAGEM, enumere os objetos com contagem e posição definidas (um rádio sobre a mesa, duas cadeiras à esquerda...), para nenhum objeto sumir ou duplicar entre as cenas.',
-    '- Nos prompts VIDEO, descreva UMA ação simples e contínua, com enquadramento estável e câmera muito lenta; o personagem fica de boca fechada e em silêncio o tempo todo (quem fala é só o narrador em off, sem dublagem/labial), e cada objeto do primeiro quadro permanece exatamente igual durante toda a cena.',
-    '- Se a referência tiver estilo musical, inclua elementos visuais de musical nas descrições (coreografia, figurino de palco, expressão), mas a narração continua sendo apenas a voz do narrador.',
+    motionRule,
+    '- Se a referência tiver estilo musical, inclua elementos visuais de musical nas descrições (coreografia, figurino de palco, expressão), mas a voz segue o modo escolhido (narrador em off ou falas dos personagens).',
     '- IMAGEM é o prompt do primeiro quadro, em INGLÊS, cinematográfico e coerente com o estilo.',
     `- VIDEO é o prompt do movimento de câmera e da ação, em INGLÊS, para animar esse primeiro quadro em ${videoSeconds} no Veo/Flow. Descreva uma ação contínua, sem cortes.`,
     '- A história precisa de gancho nos primeiros 2 segundos NO ESTILO do gancho da análise, desenvolvimento no ritmo dela e fechamento/payoff no tom dela (não force virada de mistério se o tom for infantil, humor ou musical).',

@@ -648,6 +648,7 @@ const server = http.createServer(async (req, res) => {
                       produceProject(id, {
                         animation: body.animation,
                         flowAudio: body.flowAudio,
+                        voiceMode: body.voiceMode,
                         flowProjectUrl: body.flowProjectUrl || '',
                         flowMaxCreditsPerClip: body.flowMaxCreditsPerClip,
                         music: body.music !== false,
